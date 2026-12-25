@@ -308,7 +308,6 @@ def install_safe_groq_calls() -> None:
         edit_extraction,
         extraction,
         groq_client,
-        intent,
     )
     from llm import query_extraction, tone
 
@@ -338,7 +337,6 @@ calm financial assistant. 1-2 sentences.
 
     groq_client.get_client = safe_get_client
     extraction.get_client = safe_get_client
-    intent.get_client = safe_get_client
     query_extraction.get_client = safe_get_client
     budget_extraction.get_client = safe_get_client
     edit_extraction.get_client = safe_get_client

@@ -14,7 +14,7 @@ load_dotenv()
 SECRET = os.environ.get("SUPABASE_JWT_SECRET", "")
 BASE = "http://127.0.0.1:8011"
 # Use the email identity confirmed in Phase 2 (sample row from transactions)
-TEST_EMAIL = os.getenv("TEST_USER_EMAIL", "aivannpmartinez@gmail.com")
+TEST_EMAIL = os.environ["TEST_USER_EMAIL"]  # required: these calls write to the configured DB
 
 
 def make_token(secret: str, email: str) -> str:

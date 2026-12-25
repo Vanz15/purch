@@ -7,7 +7,7 @@ derives the user identity itself.
 
 Per Phase 2 findings: the live Supabase `transactions.user_id` /
 `wallets.user_id` columns store the user's **email string** (sample
-'aivannpmartinez@gmail.com'), exactly matching the old `auth.user_email`
+'user@example.com'), exactly matching the old `auth.user_email`
 convention — so we read `payload["email"]`, not `payload["sub"]`.
 
 Supabase issues access tokens signed with **ES256** (asymmetric). We verify

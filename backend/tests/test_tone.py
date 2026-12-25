@@ -2,9 +2,13 @@ import os
 import sys
 import pytest
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 
 from llm.tone import generate_comment, VALID_TONES, generate_fallback_reply
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("GROQ_API_KEY"), reason="live model tests need GROQ_API_KEY"
+)
 
 
 @pytest.mark.parametrize("tone", VALID_TONES)

@@ -16,3 +16,9 @@ venv/
 
 # Node / Next.js (frontend has its own .gitignore already)
 frontend/node_modules/
+
+# Local SQLite fallback
+backend/app/data/
+
+# Session handoff notes
+HANDOFF.md

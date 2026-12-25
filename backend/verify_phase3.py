@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE = "http://127.0.0.1:8012"
-TEST_EMAIL = os.getenv("TEST_USER_EMAIL", "aivannpmartinez@gmail.com")
+TEST_EMAIL = os.environ["TEST_USER_EMAIL"]  # required: these calls write to the configured DB
 
 import app.main as m
 

@@ -38,7 +38,6 @@ try:
     from db.connection import ensure_user, init_db
     from db.models import (
         delete_transaction,
-        get_all_budgets_and_spending,
         get_user_tone,
         insert_transaction,
         set_user_tone,
@@ -77,8 +76,6 @@ except Exception as e:
         pass
     def update_transaction(*a, **k):  # type: ignore
         pass
-    def get_all_budgets_and_spending(user_id, categories):  # type: ignore
-        return {c: {"limit": None, "spent": 0.0} for c in categories}
     def get_user_tone(user_id):  # type: ignore
         return "nonchalant"
     def set_user_tone(user_id, tone):  # type: ignore

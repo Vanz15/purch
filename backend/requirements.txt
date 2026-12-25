@@ -11,5 +11,4 @@ python-dateutil
 
 # LLM + agent pipeline
 groq
-langgraph
 httpx

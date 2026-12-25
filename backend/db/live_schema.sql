@@ -121,4 +121,4 @@ CREATE TABLE public.wallets (
 -- wallets.user_id type = text
 -- wallet_ledger.user_id type = text
 -- budgets.user_id type = text
--- SAMPLE transactions.user_id = 'aivannpmartinez@gmail.com'  -> EMAIL string
+-- SAMPLE transactions.user_id = 'user@example.com'  -> EMAIL string

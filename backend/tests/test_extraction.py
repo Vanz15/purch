@@ -12,53 +12,44 @@ import os
 import sys
 import pytest
 
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "app")))
 
-from llm.extraction import extract_transaction, CATEGORIES
+from llm.extraction import extract_transaction
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("GROQ_API_KEY"), reason="live model tests need GROQ_API_KEY"
+)
 
 
 def test_simple_dollar_format():
     result = extract_transaction("fries $2")
     assert result["item"].lower() == "fries"
     assert result["amount"] == 2.0
-    assert result["category"] == "Food"
 
 
 def test_sentence_format():
     result = extract_transaction("i bought fries for $2")
     assert result["amount"] == 2.0
-    assert result["category"] == "Food"
 
 
 def test_no_currency_symbol():
     result = extract_transaction("coffee 150")
     assert result["amount"] == 150.0
-    assert result["category"] == "Food"
 
 
 def test_peso_word_format():
     result = extract_transaction("grabbed a haircut, 250 pesos")
     assert result["amount"] == 250.0
-    assert result["category"] == "Personal Care"
 
 
 def test_bills_category():
     result = extract_transaction("paid 1200 for electricity bill")
     assert result["amount"] == 1200.0
-    assert result["category"] == "Bills"
 
 
 def test_shopping_category():
     result = extract_transaction("bought a phone case for 350")
     assert result["amount"] == 350.0
-    assert result["category"] == "Shopping"
-
-
-def test_category_always_valid():
-    """Whatever category the model picks, it must be from our fixed list."""
-    result = extract_transaction("bought a rubber duck for 99")
-    assert result is not None
-    assert result["category"] in CATEGORIES
 
 
 def test_amount_is_always_positive_number():
@@ -71,7 +62,7 @@ def test_returns_all_required_fields():
     result = extract_transaction("taxi ride 120")
     assert "item" in result
     assert "amount" in result
-    assert "category" in result
+    assert "category_hint" in result
 
 def test_non_purchase_message_returns_none():
     result = extract_transaction("hi")
