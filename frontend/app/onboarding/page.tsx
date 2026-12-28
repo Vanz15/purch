@@ -6,8 +6,9 @@ import { api } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import {
   analyzeProfile, Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS,
-  COMMITMENT_KIND_LABEL, DEFAULT_PROFILE, INCOME_TYPES, KIND_LABEL, KINDS, LIVING_OPTIONS, Profile,
-  RISK_LABEL, RISK_OPTIONS, num, peso, planCapError, starterCategories,
+  COMMITMENT_KIND_LABEL, DEFAULT_PROFILE, HIGH_RISK_INVESTMENTS, INCOME_TYPES, INVESTMENT_OPTIONS,
+  KIND_LABEL, KINDS, LIVING_OPTIONS, Profile, RISK_LABEL, RISK_OPTIONS, IncomeSource,
+  incomeTotal, normalizeProfile, num, peso, planCapError, starterCategories, withIncomeSources,
 } from "@/lib/profile";
 
 const STEPS = ["You", "Income", "Spending", "Dues", "Goals", "Review"];
@@ -29,7 +30,9 @@ export default function OnboardingPage() {
     let alive = true;
     api.profile.get().then((res) => {
       if (!alive) return;
-      const p = res.exists ? res.profile : { ...DEFAULT_PROFILE, display_name: auth.name === "there" ? "" : auth.name };
+      const p = res.exists
+        ? normalizeProfile(res.profile)
+        : { ...DEFAULT_PROFILE, display_name: auth.name === "there" ? "" : auth.name, income_sources: [{ name: "Salary", amount: 0, payday: 15 }] };
       setProfile(p);
       if (Array.isArray(p.categories) && p.categories.length) {
         setPlanCats(p.categories);
@@ -45,9 +48,18 @@ export default function OnboardingPage() {
   }, [auth.ready, auth.name]);
 
   const patch = (p: Partial<Profile>) => { setProfile((cur) => ({ ...cur, ...p })); setError(""); };
+  const setSource = (i: number, p: Partial<IncomeSource>) => {
+    const next = profile.income_sources.map((s, idx) => (idx === i ? { ...s, ...p } : s));
+    patch(withIncomeSources(profile, next));
+  };
   const setCommitment = (i: number, p: Partial<Commitment>) => {
     setProfile((cur) => ({ ...cur, commitments: cur.commitments.map((c, idx) => (idx === i ? { ...c, ...p } : c)) }));
     setError("");
+  };
+  const chooseInvestment = (value: string) => {
+    const next = profile.investments.includes(value) ? profile.investments.filter((v) => v !== value) : [...profile.investments, value];
+    const high = next.some((v) => HIGH_RISK_INVESTMENTS.includes(v));
+    patch({ investments: next, risk_cap_pct: high ? (num(profile.risk_cap_pct) || 5) : 0 });
   };
   const setCat = (i: number, p: Partial<Category>) => setPlanCats((cur) => cur.map((c, idx) => (idx === i ? { ...c, ...p } : c)));
 
@@ -61,9 +73,13 @@ export default function OnboardingPage() {
       if (!profile.display_name.trim()) return setError("Add a name so the app knows what to call you.");
     }
     if (step === 1) {
-      if (!(num(profile.monthly_income) > 0)) return setError("Enter your monthly take-home pay — the plan needs it.");
-      const [a, b] = profile.paydays;
-      if (!(a >= 1 && a <= 31) || !(b >= 1 && b <= 31)) return setError("Paydays must be days of the month (1–31).");
+      const sources = profile.income_sources;
+      if (sources.length === 0) return setError("Add at least one income source — the plan needs your take-home pay.");
+      for (const s of sources) {
+        if (!s.name.trim()) return setError("Give each income source a name (e.g. Salary, Freelance).");
+        if (!(num(s.amount) > 0)) return setError(`Add a monthly amount for “${s.name}”.`);
+      }
+      if (!(incomeTotal(sources) > 0)) return setError("Enter your monthly take-home pay — the plan needs it.");
     }
     if (step === 3) {
       for (const c of profile.commitments) {
@@ -101,14 +117,22 @@ export default function OnboardingPage() {
     setSaving(true);
     setError("");
     try {
+      const investments = profile.investments || [];
+      const high = investments.some((v) => HIGH_RISK_INVESTMENTS.includes(v));
+      const riskCap = high ? (num(profile.risk_cap_pct) || 5) : 0;
+      const cryptoOn = investments.includes("crypto") && riskCap > 0;
       const payload: Profile = {
         ...profile,
         display_name: profile.display_name.trim(),
         commitments: profile.commitments.filter((c) => c.name.trim()),
         categories: planCats,
+        income_sources: profile.income_sources.map((s) => ({ ...s, name: s.name.trim() })),
+        monthly_income: incomeTotal(profile.income_sources),
         ef_target: profile.ef_target > 0 ? profile.ef_target : analysis.efTarget,
-        crypto_enabled: profile.crypto_enabled,
-        crypto_cap_pct: profile.crypto_enabled ? (num(profile.crypto_cap_pct) || 5) : 0,
+        investments,
+        risk_cap_pct: riskCap,
+        crypto_enabled: cryptoOn,
+        crypto_cap_pct: cryptoOn ? riskCap : 0,
       };
       if (!payload.ef_target) payload.ef_target = Math.round(num(profile.essential_spending) * 6);
       await api.profile.save(payload, true);
@@ -168,11 +192,32 @@ export default function OnboardingPage() {
 
           {step === 1 && (
             <>
-              <p className="m-0 text-[14px] leading-relaxed text-[color:var(--purch-muted-ink)]">What actually lands in your account? Estimates are fine if income varies.</p>
-              {numberField("Monthly take-home pay (₱)", profile.monthly_income, (n) => patch({ monthly_income: n }), "After tax, pension and health contributions.", { placeholder: "e.g. 25000" })}
-              <div className="grid grid-cols-2 gap-3">
-                {numberField("Payday 1 (day of month)", profile.paydays[0], (n) => patch({ paydays: [Math.min(31, Math.max(0, Math.round(n))), profile.paydays[1]] }), undefined, { min: 1, max: 31, inputMode: "numeric" })}
-                {numberField("Payday 2 (day of month)", profile.paydays[1], (n) => patch({ paydays: [profile.paydays[0], Math.min(31, Math.max(0, Math.round(n)))] }), undefined, { min: 1, max: 31, inputMode: "numeric" })}
+              <p className="m-0 text-[14px] leading-relaxed text-[color:var(--purch-muted-ink)]">What actually lands in your account each month? Add every source — salary, freelance, rent, support. Estimates are fine if income varies.</p>
+              {profile.income_sources.map((s, i) => (
+                <div key={i} className="m-card p-3">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Source name</span>
+                    <input className="m-input" placeholder="e.g. Salary, Freelance, Rental" value={s.name} maxLength={40} onChange={(e) => setSource(i, { name: e.target.value })} />
+                  </label>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Monthly take-home (₱)</span>
+                      <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="estimate" value={s.amount === 0 ? "" : s.amount} onChange={(e) => setSource(i, { amount: num(e.target.value) })} />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Payday (day, optional)</span>
+                      <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="e.g. 15" value={s.payday ? s.payday : ""} onChange={(e) => setSource(i, { payday: Math.min(31, Math.max(0, Math.round(num(e.target.value)))) })} />
+                    </label>
+                  </div>
+                  {profile.income_sources.length > 1 && (
+                    <button type="button" className="mt-2 px-1 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch(withIncomeSources(profile, profile.income_sources.filter((_, idx) => idx !== i)))}>Remove source</button>
+                  )}
+                </div>
+              ))}
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => patch(withIncomeSources(profile, [...profile.income_sources, { name: "", amount: 0, payday: 0 }]))}>+ Add income source</button>
+              <div className="flex items-center justify-between rounded-2xl bg-[#f4f4f6] px-4 py-3 text-[13px]">
+                <span>Total take-home</span>
+                <span className="font-semibold">{peso(incomeTotal(profile.income_sources))} / month</span>
               </div>
               <label className="block">
                 <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Income type</span>
@@ -274,17 +319,22 @@ export default function OnboardingPage() {
               </div>
 
               <div className="m-card p-4">
-                <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">Crypto</div>
-                <div className="mt-2 flex gap-2">
-                  <button type="button" className="m-chip" data-on={!profile.crypto_enabled} onClick={() => patch({ crypto_enabled: false, crypto_cap_pct: 0 })}>Not in my plan</button>
-                  <button type="button" className="m-chip" data-on={profile.crypto_enabled} onClick={() => patch({ crypto_enabled: true, crypto_cap_pct: num(profile.crypto_cap_pct) || 5 })}>Yes, with a cap</button>
+                <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">Investments in your plan</div>
+                <p className="m-0 mt-1 text-[12px] leading-relaxed text-[color:var(--purch-taupe)]">Pick anything you want to put long-term money into. Optional — “Nothing yet” is fine.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button type="button" className="m-chip" data-on={profile.investments.length === 0} onClick={() => patch({ investments: [], risk_cap_pct: 0 })}>Nothing yet</button>
+                  {INVESTMENT_OPTIONS.map((o) => (
+                    <button key={o.value} type="button" className="m-chip" data-on={profile.investments.includes(o.value)} onClick={() => chooseInvestment(o.value)}>{o.label}</button>
+                  ))}
                 </div>
-                {profile.crypto_enabled ? (
+                {profile.investments.some((v) => HIGH_RISK_INVESTMENTS.includes(v)) ? (
                   <div className="mt-3">
-                    {numberField("Crypto cap (% of total money)", profile.crypto_cap_pct, (n) => patch({ crypto_cap_pct: Math.min(100, n) }), "5% is the default. It is the most of your money allowed in crypto — never borrowed, never from the emergency fund.")}
+                    {numberField("Cap for high-risk investments (% of total money)", profile.risk_cap_pct, (n) => patch({ risk_cap_pct: Math.min(100, n) }), "Optional. 5% is a common cap for crypto and single stocks — surplus only, never borrowed.")}
                   </div>
+                ) : profile.investments.length === 0 ? (
+                  <p className="m-0 mt-2 text-[12px] leading-relaxed text-[color:var(--purch-taupe)]">No investments in this plan yet — build the emergency fund first. No crypto or speculation.</p>
                 ) : (
-                  <p className="m-0 mt-2 text-[12px] leading-relaxed text-[color:var(--purch-taupe)]">No cap needed. Your plan and rules will leave crypto out.</p>
+                  <p className="m-0 mt-2 text-[12px] leading-relaxed text-[color:var(--purch-taupe)]">Long-term money only — nothing you need within 5 years goes into stocks.</p>
                 )}
               </div>
 

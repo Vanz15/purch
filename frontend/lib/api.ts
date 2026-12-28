@@ -163,6 +163,33 @@ export interface ToneResponse {
   tone: string;
 }
 
+// Short in-memory read cache so moving between pages shows data immediately.
+// Mutations clear the affected keys; TTL keeps stale data from living long.
+const readCache = new Map<string, { at: number; data: any }>();
+const READ_TTL = 45_000;
+
+function cachedJson<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
+  const hit = readCache.get(key);
+  if (hit && Date.now() - hit.at < READ_TTL) return Promise.resolve(hit.data as T);
+  return fetcher().then((data) => {
+    readCache.set(key, { at: Date.now(), data });
+    return data;
+  });
+}
+
+function invalidateRead(...prefixes: string[]) {
+  for (const key of Array.from(readCache.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) readCache.delete(key);
+  }
+}
+
+function after<T>(promise: Promise<T>, ...prefixes: string[]): Promise<T> {
+  return promise.then((res) => {
+    invalidateRead(...prefixes);
+    return res;
+  });
+}
+
 export const api = {
   chat: {
     send: (body: ChatResponse) =>
@@ -176,26 +203,20 @@ export const api = {
   },
   wallets: {
     list: (includeArchived = false) =>
-      retryFetch<any>(`/api/wallets?include_archived=${includeArchived}`),
+      cachedJson(`wallets:${includeArchived}`, () => retryFetch<any>(`/api/wallets?include_archived=${includeArchived}`)),
     summary: () => retryFetch<any>("/api/wallets/summary"),
     create: (body: WalletCreate) =>
-      retryFetch("/api/wallets", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
+      after(retryFetch("/api/wallets", { method: "POST", body: JSON.stringify(body) }), "wallets"),
     update: (id: number, body: WalletCreate) =>
-      retryFetch(`/api/wallets/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      }),
+      after(retryFetch(`/api/wallets/${id}`, { method: "PUT", body: JSON.stringify(body) }), "wallets"),
     favorite: (id: number) =>
       retryFetch(`/api/wallets/${id}/favorite`, { method: "POST" }),
     archive: (id: number) =>
-      retryFetch(`/api/wallets/${id}/archive`, { method: "POST" }),
+      after(retryFetch(`/api/wallets/${id}/archive`, { method: "POST" }), "wallets"),
     restore: (id: number) =>
-      retryFetch(`/api/wallets/${id}/restore`, { method: "POST" }),
+      after(retryFetch(`/api/wallets/${id}/restore`, { method: "POST" }), "wallets"),
     delete: (id: number) =>
-      retryFetch(`/api/wallets/${id}`, { method: "DELETE" }),
+      after(retryFetch(`/api/wallets/${id}`, { method: "DELETE" }), "wallets"),
   },
   transactions: {
     list: (opts: { category?: string | null; q?: string | null; limit?: number } = {}) => {
@@ -204,35 +225,44 @@ export const api = {
       if (opts.q) params.set("q", opts.q);
       if (opts.limit) params.set("limit", String(opts.limit));
       const qs = params.toString();
-      return retryFetch<any>(`/api/transactions${qs ? `?${qs}` : ""}`);
+      return cachedJson(`transactions:${qs}`, () => retryFetch<any>(`/api/transactions${qs ? `?${qs}` : ""}`));
     },
     create: (body: { item: string; amount: number; category: string; wallet_id?: number | null; tx_date?: string }) =>
       // Not retried: a retried POST could duplicate an expense.
-      authedFetch("/api/transactions", { method: "POST", body: JSON.stringify(body) }) as Promise<{
-        ok: boolean;
-        transaction_id: number;
-        wallet_balance?: number | null;
-      }>,
+      after(
+        authedFetch("/api/transactions", { method: "POST", body: JSON.stringify(body) }) as Promise<{
+          ok: boolean;
+          transaction_id: number;
+          wallet_balance?: number | null;
+        }>,
+        "transactions", "analytics", "wallets"
+      ),
     update: (id: number, body: { item?: string; amount?: number; category?: string }) =>
-      retryFetch(`/api/transactions/${id}`, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      }),
+      after(
+        retryFetch(`/api/transactions/${id}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        }),
+        "transactions", "analytics", "wallets"
+      ),
     delete: (id: number) =>
-      retryFetch(`/api/transactions/${id}`, { method: "DELETE" }),
+      after(retryFetch(`/api/transactions/${id}`, { method: "DELETE" }), "transactions", "analytics", "wallets"),
   },
   analytics: {
     get: (year: number, month: number) =>
-      retryFetch<AnalyticsResponse>(`/api/analytics?year=${year}&month=${month}`),
+      cachedJson(`analytics:${year}:${month}`, () => retryFetch<AnalyticsResponse>(`/api/analytics?year=${year}&month=${month}`)),
     months: () => retryFetch<AnalyticsResponse>(`/api/analytics?year=0&month=0`),
   },
   profile: {
-    get: () => retryFetch<ProfileResponse>("/api/profile"),
+    get: () => cachedJson("profile", () => retryFetch<ProfileResponse>("/api/profile")),
     save: (data: Profile, onboarding_complete?: boolean) =>
-      retryFetch<{ ok: boolean; onboarding_complete: boolean }>("/api/profile", {
-        method: "PUT",
-        body: JSON.stringify({ data, ...(onboarding_complete === undefined ? {} : { onboarding_complete }) }),
-      }),
+      after(
+        retryFetch<{ ok: boolean; onboarding_complete: boolean }>("/api/profile", {
+          method: "PUT",
+          body: JSON.stringify({ data, ...(onboarding_complete === undefined ? {} : { onboarding_complete }) }),
+        }),
+        "profile", "analytics"
+      ),
   },
   tone: {
     get: () => retryFetch<ToneResponse>("/api/tone"),

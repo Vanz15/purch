@@ -11,18 +11,24 @@ export interface AuthState {
   name: string;
 }
 
+const EMPTY: AuthState = { ready: false, userId: "", email: "", name: "" };
+// Survives client-side navigation so returning users skip the loading gate.
+let cachedAuth: AuthState | null = null;
+
 /** Client guard: sends signed-out visitors to the login page. */
 export function useAuthGuard(): AuthState {
   const router = useRouter();
-  const [state, setState] = useState<AuthState>({ ready: false, userId: "", email: "", name: "" });
+  const [state, setState] = useState<AuthState>(cachedAuth ?? EMPTY);
 
   useEffect(() => {
+    if (cachedAuth?.ready) return;
     const supabase = createClient();
     let alive = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!alive) return;
       const session = data.session;
       if (!session) {
+        cachedAuth = null;
         router.replace("/auth/login");
         return;
       }
@@ -32,15 +38,17 @@ export function useAuthGuard(): AuthState {
         (user.user_metadata?.name as string | undefined) ||
         (user.email || "").split("@")[0] ||
         "there";
-      setState({ ready: true, userId: user.id, email: user.email || "", name });
+      const next = { ready: true, userId: user.id, email: user.email || "", name };
+      cachedAuth = next;
+      setState(next);
     });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) router.replace("/auth/login");
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT" || !session) {
+        cachedAuth = null;
+        router.replace("/auth/login");
+      }
     });
-    return () => {
-      alive = false;
-      sub.subscription.unsubscribe();
-    };
+    return () => { alive = false; sub.subscription.unsubscribe(); };
   }, [router]);
 
   return state;

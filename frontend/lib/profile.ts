@@ -8,6 +8,12 @@ export interface Category {
   monthly_limit: number;
 }
 
+export interface IncomeSource {
+  name: string;
+  amount: number;
+  payday: number;
+}
+
 export interface Commitment {
   name: string;
   amount: number;
@@ -24,6 +30,7 @@ export interface Profile {
   living_with: string;
   dependents: number;
   income_type: string;
+  income_sources: IncomeSource[];
   monthly_income: number;
   paydays: number[];
   essential_spending: number;
@@ -33,6 +40,8 @@ export interface Profile {
   ef_target: number;
   crypto_enabled: boolean;
   crypto_cap_pct: number;
+  investments: string[];
+  risk_cap_pct: number;
   fi_age: number;
   risk_reaction: RiskReaction;
   rules_accepted: boolean;
@@ -54,6 +63,7 @@ export const DEFAULT_PROFILE: Profile = {
   living_with: "",
   dependents: 0,
   income_type: "",
+  income_sources: [],
   monthly_income: 0,
   paydays: [15, 30],
   essential_spending: 0,
@@ -63,6 +73,8 @@ export const DEFAULT_PROFILE: Profile = {
   ef_target: 0,
   crypto_enabled: false,
   crypto_cap_pct: 0,
+  investments: [],
+  risk_cap_pct: 0,
   fi_age: 0,
   risk_reaction: "",
   rules_accepted: false,
@@ -97,6 +109,18 @@ export const RISK_LABEL: Record<string, string> = {
   sell_all: "You would sell everything",
   not_invested: "Not invested yet",
 };
+export const INVESTMENT_OPTIONS: { value: string; label: string }[] = [
+  { value: "index", label: "Index funds / ETFs" },
+  { value: "stocks", label: "Stocks" },
+  { value: "bonds", label: "Bonds / T-bills" },
+  { value: "reits", label: "REITs / dividends" },
+  { value: "crypto", label: "Crypto" },
+  { value: "gold", label: "Gold" },
+  { value: "business", label: "Business" },
+  { value: "other", label: "Other" },
+];
+export const INVESTMENT_LABEL: Record<string, string> = Object.fromEntries(INVESTMENT_OPTIONS.map((o) => [o.value, o.label]));
+export const HIGH_RISK_INVESTMENTS = ["crypto", "stocks"];
 
 export function normalizeProfile(raw: unknown): Profile {
   const p = (raw && typeof raw === "object" ? raw : {}) as Partial<Profile>;
@@ -108,7 +132,29 @@ export function normalizeProfile(raw: unknown): Profile {
     commitments: Array.isArray(p.commitments) ? p.commitments : [],
   };
   if (typeof p.crypto_enabled !== "boolean") merged.crypto_enabled = num(p.crypto_cap_pct) > 0;
+  merged.income_sources = Array.isArray(p.income_sources) ? p.income_sources : [];
+  if (merged.income_sources.length === 0 && merged.monthly_income > 0) {
+    merged.income_sources = [{ name: "Income", amount: num(merged.monthly_income), payday: merged.paydays[0] || 15 }];
+  }
+  merged.investments = Array.isArray(p.investments) ? p.investments : [];
+  if (merged.investments.length === 0 && merged.crypto_enabled) merged.investments = ["crypto"];
+  merged.risk_cap_pct = num(p.risk_cap_pct) || (merged.investments.includes("crypto") ? num(merged.crypto_cap_pct) : 0);
   return merged;
+}
+
+export function incomeTotal(sources: IncomeSource[]): number {
+  return Math.round(sources.reduce((s, src) => s + num(src.amount), 0) * 100) / 100;
+}
+
+export function derivedPaydays(sources: IncomeSource[], fallback: number[] = [15, 30]): number[] {
+  const days = sources.map((s) => Math.round(num(s.payday))).filter((d) => d >= 1 && d <= 31);
+  if (days.length === 0) return fallback;
+  return [days[0], days[1] ?? days[0]];
+}
+
+/** Patch that keeps total take-home and paydays in sync with the income source list. */
+export function withIncomeSources(p: Profile, sources: IncomeSource[]): Partial<Profile> {
+  return { income_sources: sources, monthly_income: incomeTotal(sources), paydays: derivedPaydays(sources, p.paydays) };
 }
 
 export function peso(value: number, decimals = 0): string {
@@ -233,11 +279,18 @@ export function analyzeProfile(p: Profile): Analysis {
   if (dues > 0) rules.push("No new consumer debt while balances remain. Pay every due on time.");
   else rules.push("No new consumer debt or BNPL — save up for what you want.");
   rules.push("The emergency fund is only for job loss, illness, or essential repair.");
-  rules.push(
-    p.crypto_enabled
-      ? `Crypto is capped at ${num(p.crypto_cap_pct)}% of your total money — from surplus only, never borrowed.`
-      : "No crypto in this plan. Keep speculation out of your budget."
-  );
+  const investments = p.investments && p.investments.length ? p.investments : (p.crypto_enabled ? ["crypto"] : []);
+  const riskCap = num(p.risk_cap_pct) || (investments.includes("crypto") ? num(p.crypto_cap_pct) : 0);
+  const highRisk = investments.some((v) => HIGH_RISK_INVESTMENTS.includes(v));
+  if (highRisk && riskCap > 0) {
+    rules.push(`High-risk investments (crypto, single stocks) are capped at ${riskCap}% of your total money — from surplus only, never borrowed.`);
+  } else if (highRisk) {
+    rules.push("High-risk investments only with money you will not need for 5+ years — start small and automatic.");
+  } else if (investments.length) {
+    rules.push(`Long-term investing: ${investments.map((v) => INVESTMENT_LABEL[v] || v).join(", ")}. Nothing needed within 5 years goes into stocks.`);
+  } else {
+    rules.push("No investments yet — build the emergency fund first. Keep crypto and speculation out of your budget.");
+  }
   if (income > 0 && savingsRate < 0.2) rules.push("Aim to lift your savings rate toward 20% — cut wants before essentials.");
   else rules.push("At least half of every raise or bonus goes to your goals.");
   if (p.risk_reaction === "sell_all" || p.risk_reaction === "sell_some") {

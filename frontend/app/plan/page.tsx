@@ -9,7 +9,8 @@ import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
-  KINDS, KIND_LABEL, Profile, analyzeProfile, normalizeProfile, num, peso, planCapError, planTotal,
+  HIGH_RISK_INVESTMENTS, INVESTMENT_OPTIONS, IncomeSource, KINDS, KIND_LABEL, Profile, analyzeProfile,
+  incomeTotal, normalizeProfile, num, peso, planCapError, planTotal, withIncomeSources,
 } from "@/lib/profile";
 
 export default function PlanPage() {
@@ -48,6 +49,23 @@ export default function PlanPage() {
     setProfile((cur) => cur ? { ...cur, commitments: cur.commitments.map((c, idx) => (idx === i ? { ...c, ...p } : c)) } : cur);
     setSaved("");
   }
+  const setSource = (i: number, p: Partial<IncomeSource>) => {
+    setProfile((cur) => {
+      if (!cur) return cur;
+      const sources = cur.income_sources.map((s, idx) => (idx === i ? { ...s, ...p } : s));
+      return { ...cur, ...withIncomeSources(cur, sources) };
+    });
+    setSaved("");
+  };
+  const chooseInvestment = (value: string) => {
+    setProfile((cur) => {
+      if (!cur) return cur;
+      const next = cur.investments.includes(value) ? cur.investments.filter((v) => v !== value) : [...cur.investments, value];
+      const high = next.some((v) => HIGH_RISK_INVESTMENTS.includes(v));
+      return { ...cur, investments: next, risk_cap_pct: high ? (num(cur.risk_cap_pct) || 5) : 0 };
+    });
+    setSaved("");
+  };
 
   function addCategory() {
     const name = newCategory.trim();
@@ -72,13 +90,25 @@ export default function PlanPage() {
     }
     const capErr = planCapError({ ...profile, commitments }, profile.categories);
     if (capErr) { setSaving(false); return setError(capErr); }
-    if (profile.crypto_enabled && !(num(profile.crypto_cap_pct) > 0)) { setSaving(false); return setError("Set a crypto cap above 0%, or switch crypto off."); }
+    const highRisk = profile.investments.some((v) => HIGH_RISK_INVESTMENTS.includes(v));
+    const riskCap = highRisk ? num(profile.risk_cap_pct) : 0;
+    if (highRisk && !(riskCap > 0)) { setSaving(false); return setError("Set a cap above 0% for high-risk investments, or remove them from your plan."); }
+    const cryptoOn = profile.investments.includes("crypto") && riskCap > 0;
     try {
+      const sources = profile.income_sources.filter((s) => s.name.trim());
+      for (const s of sources) {
+        if (!(num(s.amount) > 0)) { setSaving(false); return setError(`Add a monthly amount for “${s.name}”.`); }
+      }
       const cleaned: Profile = {
         ...profile,
         display_name: profile.display_name.trim(),
         commitments,
-        crypto_cap_pct: profile.crypto_enabled ? num(profile.crypto_cap_pct) : 0,
+        income_sources: sources,
+        monthly_income: incomeTotal(sources),
+        investments: profile.investments,
+        risk_cap_pct: riskCap,
+        crypto_enabled: cryptoOn,
+        crypto_cap_pct: cryptoOn ? riskCap : 0,
       };
       await api.profile.save(cleaned, true);
       setProfile(cleaned);
@@ -139,10 +169,31 @@ export default function PlanPage() {
               <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Name</span>
               <input className="m-input" value={profile.display_name} maxLength={60} placeholder="Your name" onChange={(e) => patch({ display_name: e.target.value })} />
             </label>
-            {numField("Monthly take-home (₱)", profile.monthly_income, (n) => patch({ monthly_income: n }))}
-            <div className="grid grid-cols-2 gap-3">
-              {numField("Payday 1 (day of month)", profile.paydays[0], (n) => patch({ paydays: [Math.min(31, Math.max(0, Math.round(n))), profile.paydays[1]] }))}
-              {numField("Payday 2 (day of month)", profile.paydays[1], (n) => patch({ paydays: [profile.paydays[0], Math.min(31, Math.max(0, Math.round(n)))] }))}
+            {profile.income_sources.map((s, i) => (
+              <div key={i} className="rounded-2xl border border-[#e9e9ee] p-3">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Source name</span>
+                  <input className="m-input" placeholder="e.g. Salary, Freelance" value={s.name} maxLength={40} onChange={(e) => setSource(i, { name: e.target.value })} />
+                </label>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Monthly take-home (₱)</span>
+                    <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="0" value={s.amount === 0 ? "" : s.amount} onChange={(e) => setSource(i, { amount: num(e.target.value) })} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Payday (day, optional)</span>
+                    <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="e.g. 15" value={s.payday ? s.payday : ""} onChange={(e) => setSource(i, { payday: Math.min(31, Math.max(0, Math.round(num(e.target.value)))) })} />
+                  </label>
+                </div>
+                {profile.income_sources.length > 1 && (
+                  <button type="button" className="mt-2 px-1 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch(withIncomeSources(profile, profile.income_sources.filter((_, idx) => idx !== i)))}>Remove source</button>
+                )}
+              </div>
+            ))}
+            <button type="button" className="m-btn m-btn-ghost" onClick={() => patch(withIncomeSources(profile, [...profile.income_sources, { name: "", amount: 0, payday: 0 }]))}>+ Add income source</button>
+            <div className="flex items-center justify-between px-1 text-[13px]">
+              <span className="text-[color:var(--purch-muted-ink)]">Total take-home</span>
+              <span className="font-semibold">{peso(incomeTotal(profile.income_sources))} / month</span>
             </div>
           </div>
         </section>
@@ -153,14 +204,16 @@ export default function PlanPage() {
             {numField("Emergency fund today (₱)", profile.ef_current, (n) => patch({ ef_current: n }))}
             {numField("Emergency fund target (₱)", profile.ef_target, (n) => patch({ ef_target: n }))}
             <div>
-              <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Crypto in my plan</div>
-              <div className="flex gap-2">
-                <button type="button" className="m-chip" data-on={!profile.crypto_enabled} onClick={() => patch({ crypto_enabled: false, crypto_cap_pct: 0 })}>Not in my plan</button>
-                <button type="button" className="m-chip" data-on={profile.crypto_enabled} onClick={() => patch({ crypto_enabled: true, crypto_cap_pct: num(profile.crypto_cap_pct) || 5 })}>Yes, with a cap</button>
+              <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Investments in my plan</div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="m-chip" data-on={profile.investments.length === 0} onClick={() => patch({ investments: [], risk_cap_pct: 0 })}>Nothing yet</button>
+                {INVESTMENT_OPTIONS.map((o) => (
+                  <button key={o.value} type="button" className="m-chip" data-on={profile.investments.includes(o.value)} onClick={() => chooseInvestment(o.value)}>{o.label}</button>
+                ))}
               </div>
-              {profile.crypto_enabled && (
+              {profile.investments.some((v) => HIGH_RISK_INVESTMENTS.includes(v)) && (
                 <div className="mt-3">
-                  {numField("Crypto cap (% of total money)", profile.crypto_cap_pct, (n) => patch({ crypto_cap_pct: Math.min(100, n) }))}
+                  {numField("Cap for high-risk investments (% of total money)", profile.risk_cap_pct, (n) => patch({ risk_cap_pct: Math.min(100, n) }))}
                 </div>
               )}
             </div>

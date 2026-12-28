@@ -24,6 +24,7 @@ router = APIRouter(prefix="/api/profile", tags=["profile"])
 CATEGORY_KINDS = ("need", "want", "giving")
 COMMITMENT_KINDS = ("debt", "bill", "giving")
 RISK_REACTIONS = ("", "hold", "sell_some", "sell_all", "not_invested")
+ALLOWED_INVESTMENTS = ("index", "stocks", "bonds", "reits", "crypto", "gold", "business", "other")
 MAX_ITEMS = 40
 TOLERANCE = 0.005
 
@@ -35,6 +36,7 @@ DEFAULT_PROFILE: dict = {
     "living_with": "",
     "dependents": 0,
     "income_type": "",
+    "income_sources": [],
     "monthly_income": 0.0,
     "paydays": [15, 30],
     "essential_spending": 0.0,
@@ -46,6 +48,8 @@ DEFAULT_PROFILE: dict = {
     "crypto_cap_pct": 0.0,
     "fi_age": 0,
     "risk_reaction": "",
+    "investments": [],
+    "risk_cap_pct": 0.0,
     "rules_accepted": False,
     "categories": [],
     "commitments": [],
@@ -124,6 +128,28 @@ def clean_profile(payload: object) -> dict:
     out["income_type"] = _text(payload.get("income_type", ""), "income_type", 30)
     out["monthly_income"] = _number(payload.get("monthly_income", 0), "monthly_income")
     out["paydays"] = _paydays(payload.get("paydays"))
+    raw_sources = payload.get("income_sources") or []
+    if not isinstance(raw_sources, list) or len(raw_sources) > 12:
+        raise ValueError("income_sources must be a list of at most 12 items")
+    sources = []
+    for i, item in enumerate(raw_sources):
+        if not isinstance(item, dict):
+            raise ValueError(f"income_sources[{i}] must be an object")
+        sname = _text(item.get("name", ""), f"income_sources[{i}].name", 40).strip()
+        if not sname:
+            raise ValueError(f"income_sources[{i}].name is required")
+        sources.append({
+            "name": sname,
+            "amount": _number(item.get("amount", 0), f"income_sources[{i}].amount"),
+            "payday": _int(item.get("payday", 0), f"income_sources[{i}].payday", 0, 31),
+        })
+    out["income_sources"] = sources
+    if sources:
+        # Multiple income sources: the sum is the take-home pay; paydays come from the sources.
+        out["monthly_income"] = round(sum(s["amount"] for s in sources), 2)
+        days = [s["payday"] for s in sources if 1 <= s["payday"] <= 31]
+        if days:
+            out["paydays"] = [days[0], days[1] if len(days) > 1 else days[0]]
     out["essential_spending"] = _number(payload.get("essential_spending", 0), "essential_spending")
     out["wants_spending"] = _number(payload.get("wants_spending", 0), "wants_spending")
     out["giving_spending"] = _number(payload.get("giving_spending", 0), "giving_spending")
@@ -132,6 +158,17 @@ def clean_profile(payload: object) -> dict:
     out["fi_age"] = _int(payload.get("fi_age", 0), "fi_age", 0, 120)
     risk = _text(payload.get("risk_reaction", ""), "risk_reaction", 20).lower()
     out["risk_reaction"] = risk if risk in RISK_REACTIONS else ""
+    raw_inv = payload.get("investments") or []
+    if not isinstance(raw_inv, list) or len(raw_inv) > 8:
+        raise ValueError("investments must be a list of at most 8 items")
+    inv: list[str] = []
+    for value in raw_inv:
+        if not isinstance(value, str) or value not in ALLOWED_INVESTMENTS:
+            raise ValueError("investments contains an unknown option")
+        if value not in inv:
+            inv.append(value)
+    out["investments"] = inv
+    out["risk_cap_pct"] = _number(payload.get("risk_cap_pct", 0), "risk_cap_pct", maximum=100)
     out["rules_accepted"] = bool(payload.get("rules_accepted", False))
 
     # Crypto is opt-in. Legacy payloads without crypto_enabled count as enabled when they set a cap.
@@ -220,6 +257,9 @@ def _merge_defaults(stored: object) -> dict:
         merged.update(stored)
         if "crypto_enabled" not in stored:
             merged["crypto_enabled"] = float(merged.get("crypto_cap_pct") or 0) > 0
+        if "investments" not in stored and merged.get("crypto_enabled"):
+            merged["investments"] = ["crypto"]
+            merged["risk_cap_pct"] = float(merged.get("crypto_cap_pct") or 0)
     return merged
 
 

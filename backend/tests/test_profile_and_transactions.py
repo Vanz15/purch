@@ -137,3 +137,24 @@ def test_plan_caps_cannot_exceed_take_home():
     clean_profile({**base, "commitments": [{"name": "Family", "amount": 1500, "due_day": 15, "kind": "giving"}]})
     with pytest.raises(ValueError):
         clean_profile({**base, "commitments": [{"name": "Loan", "amount": 100, "due_day": 0, "kind": "debt"}]})
+
+
+def test_multiple_income_sources_and_investments():
+    out = clean_profile({
+        "monthly_income": 1,
+        "income_sources": [
+            {"name": "Salary", "amount": 18500, "payday": 15},
+            {"name": "Freelance", "amount": 4500, "payday": 30},
+        ],
+        "investments": ["index", "crypto", "crypto"],
+        "risk_cap_pct": 5,
+        "categories": [{"name": "Essentials", "kind": "need", "monthly_limit": 15000}],
+    })
+    assert out["monthly_income"] == 23000.0
+    assert out["paydays"] == [15, 30]
+    assert out["investments"] == ["index", "crypto"]
+    assert out["risk_cap_pct"] == 5.0
+    with pytest.raises(ValueError):
+        clean_profile({"income_sources": [{"name": "Salary", "amount": 100, "payday": 32}]})
+    with pytest.raises(ValueError):
+        clean_profile({"investments": ["dogecoin"]})
