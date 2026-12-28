@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { api, TransactionRow, WalletRow } from "@/lib/api";
@@ -9,8 +9,35 @@ import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { autoCheckInToday, localISODate } from "@/lib/checkin";
 import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizeProfile, num, peso } from "@/lib/profile";
+import { cardColors } from "@/components/WalletCardStack";
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
+
+type TxType = "purchase" | "received" | "transfer" | "borrowed" | "lent" | "given";
+const TX_TYPES: TxType[] = ["purchase", "received", "transfer", "borrowed", "lent", "given"];
+const TX_LABEL: Record<TxType, string> = {
+  purchase: "Expense",
+  received: "Income",
+  transfer: "Transfer",
+  borrowed: "Borrowed",
+  lent: "Lent",
+  given: "Given",
+};
+const INCOME_CATS = ["Salary", "Allowance", "Freelance", "Refund", "Gift", "Other Income"];
+const BORROW_CATS = ["Loan", "From Friend", "From Family", "Cash Advance", "Other"];
+
+type SplitRow = { key: number; walletId: string; amount: string };
+
+function normalizeTxType(value?: string | null): TxType {
+  const t = String(value || "purchase").toLowerCase();
+  return (TX_TYPES as string[]).includes(t) ? (t as TxType) : "purchase";
+}
+function isInflowType(t: TxType): boolean {
+  return t === "received" || t === "borrowed";
+}
+function isOutflowType(t: TxType): boolean {
+  return t === "purchase" || t === "lent" || t === "given";
+}
 
 /** "2026-12-28 21:05" → "9:05 PM" (the day is shown as the section header) */
 function fmtTime(ts: string): string {
@@ -53,15 +80,41 @@ export default function LogPage() {
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<TransactionRow | null>(null);
+  const [txType, setTxType] = useState<TxType>("purchase");
   const [amount, setAmount] = useState("");
   const [item, setItem] = useState("");
   const [kind, setKind] = useState<CategoryKind>("need");
   const [category, setCategory] = useState("Other");
   const [walletId, setWalletId] = useState("");
+  const [toWalletId, setToWalletId] = useState("");
+  const [splits, setSplits] = useState<SplitRow[]>([]);
+  const splitKeyRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
   const cats = useMemo<Category[]>(() => (profile?.categories?.length ? profile.categories : [FALLBACK_CAT]), [profile]);
+  const activeWallets = useMemo(() => wallets.filter((w) => !w.is_archived), [wallets]);
+
+  // Wallet name → card colour, matching the Accounts stack. A transaction's
+  // row gets a colour accent for the wallet that paid or received it.
+  const walletColors = useMemo(() => {
+    const map = new Map<string, string>();
+    activeWallets.forEach((w, i) => {
+      map.set(String(w.name || "").trim().toLowerCase(), cardColors(i, w.color).color);
+    });
+    wallets.forEach((w) => {
+      const key = String(w.name || "").trim().toLowerCase();
+      if (key && !map.has(key)) map.set(key, cardColors(0, w.color).color);
+    });
+    return map;
+  }, [wallets, activeWallets]);
+
+  function walletColor(name?: string | null): string | null {
+    if (!name) return null;
+    // Transfers store "From → To"; colour by the source account.
+    const first = String(name).split("→")[0].trim().toLowerCase();
+    return walletColors.get(first) ?? walletColors.get(String(name).trim().toLowerCase()) ?? null;
+  }
 
   // Group the log by day (newest day first, newest entry first inside each day).
   const dayGroups = useMemo(() => {
@@ -73,12 +126,27 @@ export default function LogPage() {
       else map.set(k, [tx]);
     }
     return Array.from(map.entries())
-      .map(([key, rows]) => ({
-        key,
-        label: dayLabel(key),
-        total: rows.reduce((sum, r) => sum + num(r.amount), 0),
-        rows: [...rows].sort((a, b) => String(b.tx_timestamp).localeCompare(String(a.tx_timestamp))),
-      }))
+      .map(([key, rows]) => {
+        let totalOut = 0;
+        let totalIn = 0;
+        for (const r of rows) {
+          const t = normalizeTxType(r.transaction_type);
+          if (isOutflowType(t)) totalOut += num(r.amount);
+          else if (isInflowType(t)) totalIn += num(r.amount);
+        }
+        totalOut = Math.round(totalOut * 100) / 100;
+        totalIn = Math.round(totalIn * 100) / 100;
+        const bits: string[] = [];
+        if (totalOut > 0) bits.push(`${peso(totalOut, 2)} out`);
+        if (totalIn > 0) bits.push(`${peso(totalIn, 2)} in`);
+        bits.push(`${rows.length} ${rows.length === 1 ? "entry" : "entries"}`);
+        return {
+          key,
+          label: dayLabel(key),
+          rows: [...rows].sort((a, b) => String(b.tx_timestamp).localeCompare(String(a.tx_timestamp))),
+          summary: bits.join(" · "),
+        };
+      })
       .sort((a, b) => {
         if (a.key === "unknown") return 1;
         if (b.key === "unknown") return -1;
@@ -100,6 +168,22 @@ export default function LogPage() {
     return list;
   }, []);
 
+  function startAdd(list: Category[]) {
+    const listCats = list.length ? list : [FALLBACK_CAT];
+    const first = listCats.find((c) => c.kind === "need") || listCats[0];
+    setEditing(null);
+    setTxType("purchase");
+    setAmount("");
+    setItem("");
+    setKind(first.kind);
+    setCategory(first.name);
+    setWalletId("");
+    setToWalletId("");
+    setSplits([]);
+    setFormError("");
+    setSheetOpen(true);
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -113,15 +197,7 @@ export default function LogPage() {
       setProfile(p);
       await refresh();
       if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("add") === "1") {
-        const first = (p.categories?.[0] || FALLBACK_CAT);
-        setEditing(null);
-        setAmount("");
-        setItem("");
-        setKind(first.kind);
-        setCategory(first.name);
-        setWalletId("");
-        setFormError("");
-        setSheetOpen(true);
+        startAdd(p.categories || []);
       }
     } catch (e: any) {
       setError(e?.message || "Could not load your log.");
@@ -135,24 +211,22 @@ export default function LogPage() {
   }, [auth.ready, load]);
 
   function openAdd() {
-    const first = cats[0] || FALLBACK_CAT;
-    setEditing(null);
-    setAmount("");
-    setItem("");
-    setKind(first.kind);
-    setCategory(first.name);
-    setWalletId("");
-    setFormError("");
-    setSheetOpen(true);
+    startAdd(cats);
   }
 
   function openEdit(tx: TransactionRow) {
+    const t = normalizeTxType(tx.transaction_type);
     setEditing(tx);
+    setTxType(t);
     setAmount(String(tx.amount));
     setItem(tx.item);
-    setKind(kindOf(profile as Profile, tx.category) || "want");
-    setCategory(tx.category);
+    setKind(kindOf(profile as Profile, tx.category) || "need");
+    setCategory(
+      tx.category || (t === "transfer" ? "Transfer" : t === "received" ? INCOME_CATS[0] : t === "borrowed" ? BORROW_CATS[0] : "Other")
+    );
     setWalletId("");
+    setToWalletId("");
+    setSplits([]);
     setFormError("");
     setSheetOpen(true);
   }
@@ -169,19 +243,155 @@ export default function LogPage() {
     if (first) setCategory(first.name);
   }
 
+  function chooseType(next: TxType) {
+    setTxType(next);
+    setSplits([]);
+    setToWalletId("");
+    if (next === "transfer") {
+      setCategory("Transfer");
+      return;
+    }
+    if (next === "received") {
+      setCategory(INCOME_CATS[0]);
+      return;
+    }
+    if (next === "borrowed") {
+      setCategory(BORROW_CATS[0]);
+      return;
+    }
+    // Expense / Lent / Given use the user's own categories.
+    const preferredKind: CategoryKind = next === "purchase" ? kind : "giving";
+    const pool = cats.filter((c) => c.kind === preferredKind);
+    const pick = (pool.length ? pool : cats.length ? cats : [FALLBACK_CAT])[0];
+    setKind(pool.length ? preferredKind : pick.kind);
+    setCategory(pick.name);
+  }
+
+  function addSplit() {
+    const used = new Set<string>([walletId, ...splits.map((s) => s.walletId)].filter(Boolean));
+    const next = activeWallets.find((w) => !used.has(String(w.id)));
+    if (!next) return;
+    splitKeyRef.current += 1;
+    setSplits((prev) => [...prev, { key: splitKeyRef.current, walletId: String(next.id), amount: "" }]);
+  }
+
+  function updateSplit(key: number, patch: Partial<SplitRow>) {
+    setSplits((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  }
+
+  function removeSplit(key: number) {
+    setSplits((prev) => prev.filter((s) => s.key !== key));
+  }
+
+  const categoryOptions = useMemo(() => {
+    let base: string[];
+    if (txType === "transfer") base = ["Transfer"];
+    else if (txType === "received") base = INCOME_CATS;
+    else if (txType === "borrowed") base = BORROW_CATS;
+    else {
+      const filtered = cats.filter((c) => c.kind === kind).map((c) => c.name);
+      base = filtered.length ? filtered : cats.map((c) => c.name);
+    }
+    if (category && !base.includes(category)) base = [...base, category];
+    return base;
+  }, [txType, kind, cats, category]);
+
+  const isInflowTx = isInflowType(txType);
+  const isTransferTx = txType === "transfer";
+  const showKind = txType === "purchase" || txType === "lent" || txType === "given";
+  const activeWallet = activeWallets.find((w) => String(w.id) === walletId) ?? null;
+  const toWallet = activeWallets.find((w) => String(w.id) === toWalletId) ?? null;
+  const totalAmount = num(amount);
+  const splitTotal = Math.round(splits.reduce((s, x) => s + num(x.amount), 0) * 100) / 100;
+  const primaryRemainder = Math.round((totalAmount - splitTotal) * 100) / 100;
+  const usedWalletIds = new Set<string>([walletId, ...splits.map((s) => s.walletId)].filter(Boolean));
+  const canAddSplit = activeWallets.some((w) => !usedWalletIds.has(String(w.id)));
+
+  let allocationNote = "";
+  if (isInflowTx && splits.length > 0) {
+    if (primaryRemainder < -0.004) {
+      allocationNote = `Splits are ${peso(-primaryRemainder, 2)} more than the total.`;
+    } else if (activeWallet) {
+      allocationNote =
+        primaryRemainder > 0.004
+          ? `${activeWallet.name} gets ${peso(primaryRemainder, 2)} after splits.`
+          : `Splits cover the full ${peso(totalAmount, 2)}.`;
+    } else if (Math.abs(primaryRemainder) <= 0.004) {
+      allocationNote = `Fully split across ${splits.length} wallet${splits.length === 1 ? "" : "s"}.`;
+    } else if (totalAmount > 0) {
+      allocationNote = `Pick a primary account for the remaining ${peso(Math.max(0, primaryRemainder), 2)}, or split it too.`;
+    }
+  }
+
   async function save() {
     const amt = num(amount);
-    const name = item.trim();
+    let name = item.trim();
     if (!(amt > 0)) return setFormError("Enter an amount greater than zero.");
-    if (!name) return setFormError("Add a short description.");
-    if (!category) return setFormError("Pick a category.");
+    if (txType !== "transfer" && !name) return setFormError("Add a short description.");
+    if (txType !== "transfer" && !category) return setFormError("Pick a category.");
+
+    if (txType === "transfer") {
+      if (!walletId || !toWalletId) return setFormError("Pick the account to move money from and to.");
+      if (walletId === toWalletId) return setFormError("Pick two different accounts for a transfer.");
+      const src = activeWallets.find((w) => String(w.id) === walletId);
+      const dst = activeWallets.find((w) => String(w.id) === toWalletId);
+      if (src && num(src.balance) + 0.005 < amt) {
+        return setFormError(`${src.name} only has ${peso(num(src.balance), 2)}. Can't move ${peso(amt, 2)}.`);
+      }
+      if (!name && dst) name = `Transfer to ${dst.name}`;
+    }
+
+    let allocations: { wallet_id: number; amount: number }[] | undefined;
+    if (isInflowType(txType) && splits.length > 0) {
+      const seen = new Set<string>();
+      if (walletId) seen.add(walletId);
+      let allocTotal = 0;
+      const alloc: { wallet_id: number; amount: number }[] = [];
+      for (const s of splits) {
+        if (!s.walletId) return setFormError("Pick an account for each split.");
+        if (seen.has(s.walletId)) return setFormError("Each account can only appear once.");
+        seen.add(s.walletId);
+        const a = num(s.amount);
+        if (!(a > 0)) return setFormError("Enter an amount greater than zero for each split.");
+        const a2 = Math.round(a * 100) / 100;
+        allocTotal += a2;
+        alloc.push({ wallet_id: Number(s.walletId), amount: a2 });
+      }
+      allocTotal = Math.round(allocTotal * 100) / 100;
+      if (allocTotal > amt + 0.004) return setFormError("Split amounts are more than the total.");
+      if (!walletId && Math.abs(allocTotal - amt) > 0.005) {
+        return setFormError("Pick a primary account for the remainder, or split the full amount.");
+      }
+      const remainder = Math.round((amt - allocTotal) * 100) / 100;
+      if (walletId && remainder > 0.004) alloc.unshift({ wallet_id: Number(walletId), amount: remainder });
+      if (alloc.length === 0) return setFormError("Enter a split amount first.");
+      allocations = alloc;
+    }
+
     setSaving(true);
     setFormError("");
     try {
       if (editing?.transaction_id != null) {
-        await api.transactions.update(editing.transaction_id, { item: name, amount: amt, category });
+        const editCategory = txType === "transfer" ? editing.category || "Transfer" : category;
+        await api.transactions.update(editing.transaction_id, { item: name || editing.item, amount: amt, category: editCategory });
+      } else if (txType === "transfer") {
+        await api.transactions.create({
+          item: name,
+          amount: amt,
+          category: "Transfer",
+          transaction_type: "transfer",
+          wallet_id: Number(walletId),
+          to_wallet_id: Number(toWalletId),
+        });
       } else {
-        await api.transactions.create({ item: name, amount: amt, category, wallet_id: walletId ? Number(walletId) : null });
+        await api.transactions.create({
+          item: name,
+          amount: amt,
+          category,
+          transaction_type: txType,
+          wallet_id: walletId ? Number(walletId) : null,
+          splits: allocations,
+        });
       }
       await refresh();
       setSheetOpen(false);
@@ -194,7 +404,7 @@ export default function LogPage() {
 
   async function remove() {
     if (!editing?.transaction_id) return;
-    if (!window.confirm("Delete this expense? The account balance will be corrected.")) return;
+    if (!window.confirm("Delete this transaction? Any linked account balance will be corrected.")) return;
     setSaving(true);
     setFormError("");
     try {
@@ -208,9 +418,6 @@ export default function LogPage() {
     }
   }
 
-  const filteredCats = cats.filter((c) => c.kind === kind);
-  const activeWallet = wallets.find((w) => String(w.id) === walletId);
-
   if (!auth.ready || loading) {
     return (
       <PageShell active="/log">
@@ -218,6 +425,18 @@ export default function LogPage() {
       </PageShell>
     );
   }
+
+  const saveLabel = saving
+    ? "Saving…"
+    : editing
+      ? "Save changes"
+      : txType === "transfer"
+        ? "Save transfer"
+        : txType === "received"
+          ? "Save income"
+          : txType === "purchase"
+            ? "Save expense"
+            : "Save entry";
 
   return (
     <PageShell active="/log">
@@ -237,28 +456,49 @@ export default function LogPage() {
 
         {txs.length === 0 ? (
           <div className="m-card mt-6 p-5 text-[14px] leading-relaxed text-[color:var(--purch-muted-ink)]">
-            No expenses yet. Tap <span className="font-semibold text-[color:var(--purch-ink)]">+ Add</span> or the + button in the dock, or type “coffee 150 gcash” in Chat.
+            No transactions yet. Tap <span className="font-semibold text-[color:var(--purch-ink)]">+ Add</span> or the + button in the dock, or type “coffee 150 gcash” in Chat.
           </div>
         ) : (
           <div className="mt-6 flex flex-col gap-5">
             {dayGroups.map((g) => (
               <section key={g.key}>
                 <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
-                  <h2 className="m-0 text-[14px] font-semibold tracking-[-0.01em] text-[color:var(--purch-ink)]">{g.label}</h2>
-                  <span className="whitespace-nowrap text-[12px] tabular-nums text-[color:var(--purch-taupe)]">
-                    {peso(g.total, 2)} · {g.rows.length} {g.rows.length === 1 ? "entry" : "entries"}
-                  </span>
+                  <h2 className="m-0 shrink-0 text-[14px] font-semibold tracking-[-0.01em] text-[color:var(--purch-ink)]">{g.label}</h2>
+                  <span className="text-right text-[12px] tabular-nums text-[color:var(--purch-taupe)]">{g.summary}</span>
                 </div>
                 <div className="m-card px-2">
-                  {g.rows.map((tx) => (
-                    <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
-                        <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{tx.category}{tx.wallet ? ` · ${tx.wallet}` : ""} · {fmtTime(tx.tx_timestamp)}</span>
-                      </span>
-                      <span className="text-[14px] font-semibold tabular-nums">{peso(tx.amount, 2)}</span>
-                    </button>
-                  ))}
+                  {g.rows.map((tx) => {
+                    const t = normalizeTxType(tx.transaction_type);
+                    const accent = walletColor(tx.wallet);
+                    const isTransfer = t === "transfer";
+                    const inflow = isInflowType(t);
+                    const outflow = isOutflowType(t);
+                    const prefix =
+                      t === "received" ? "Income · " : t === "borrowed" ? "Borrowed · " : t === "given" ? "Given · " : t === "lent" ? "Lent · " : "";
+                    const amountText = `${inflow ? "+" : outflow ? "−" : ""}${peso(tx.amount, 2)}`;
+                    const barColor = accent ?? (isTransfer ? "#c7b8ff" : "transparent");
+                    const amountClass = inflow ? "text-[#15803d]" : isTransfer ? "text-[#5b4bc4]" : "text-[color:var(--purch-ink)]";
+                    return (
+                      <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
+                        <span aria-hidden="true" className="h-8 w-[3px] shrink-0 rounded-full" style={{ background: barColor }} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
+                          <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">
+                            {prefix}{tx.category}
+                            {tx.wallet ? (
+                              <>
+                                {" · "}
+                                <span className="inline-block h-1.5 w-1.5 translate-y-[-1px] rounded-full" style={{ background: accent ?? "#b8b8c2" }} aria-hidden="true" />
+                                {" "}{tx.wallet}
+                              </>
+                            ) : null}
+                            {" · "}{fmtTime(tx.tx_timestamp)}
+                          </span>
+                        </span>
+                        <span className={`text-[14px] font-semibold tabular-nums ${amountClass}`}>{amountText}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
             ))}
@@ -268,54 +508,260 @@ export default function LogPage() {
 
       {sheetOpen && (
         <div className="m-sheet-backdrop" onClick={(e) => { if (e.target === e.currentTarget) closeSheet(); }}>
-          <div className="m-sheet" role="dialog" aria-modal="true" aria-label={editing ? "Edit expense" : "Add expense"}>
-            <div className="flex items-center justify-between">
-              <h2 className="m-0 text-[20px] font-semibold tracking-tight">{editing ? "Edit expense" : "Add expense"}</h2>
-              <button type="button" onClick={closeSheet} className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f0f0f3]" aria-label="Close"><X size={18} /></button>
+          <div className="m-sheet" role="dialog" aria-modal="true" aria-label={editing ? "Edit transaction" : "Add transaction"}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="m-0 flex items-center gap-2 text-[20px] font-semibold tracking-tight">
+                {editing ? "Edit transaction" : "Add transaction"}
+                {editing && (
+                  <span className="rounded-full bg-[#f0f0f3] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#5f5f6e]">
+                    {TX_LABEL[txType]}
+                  </span>
+                )}
+              </h2>
+              <button type="button" onClick={closeSheet} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f0f0f3]" aria-label="Close"><X size={18} /></button>
             </div>
 
             <div className="mt-4 flex flex-col gap-3">
+              {!editing && (
+                <div>
+                  <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Type</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {TX_TYPES.map((t) => (
+                      <button key={t} type="button" className="m-chip !px-3.5 !py-2" data-on={txType === t} onClick={() => chooseType(t)}>
+                        {TX_LABEL[t]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <label className="block">
-                <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Amount (₱)</span>
+                <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                  {isTransferTx ? "Amount to move (₱)" : "Amount (₱)"}
+                </span>
                 <input className="m-input text-[24px] font-semibold" type="number" inputMode="decimal" min={0} step="any" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} autoFocus />
               </label>
+
               <label className="block">
-                <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">What was it for?</span>
-                <input className="m-input" value={item} maxLength={80} placeholder="e.g. Coffee, jeepney fare" onChange={(e) => setItem(e.target.value)} enterKeyHint="done" />
+                <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                  {isTransferTx ? "Note (optional)" : isInflowTx ? "Source / description" : "What was it for?"}
+                </span>
+                <input
+                  className="m-input"
+                  value={item}
+                  maxLength={80}
+                  placeholder={
+                    isTransferTx
+                      ? "e.g. Move to savings"
+                      : txType === "received"
+                        ? "e.g. December salary"
+                        : txType === "borrowed"
+                          ? "e.g. Loan from Maya"
+                          : txType === "lent"
+                            ? "e.g. Lent to Maria"
+                            : txType === "given"
+                              ? "e.g. Help for mom"
+                              : "e.g. Coffee, jeepney fare"
+                  }
+                  onChange={(e) => setItem(e.target.value)}
+                  enterKeyHint="done"
+                />
               </label>
 
-              <div>
-                <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Kind</div>
-                <div className="flex flex-wrap gap-2">
-                  {KINDS.map((k) => (
-                    <button key={k} type="button" className="m-chip" data-on={kind === k} onClick={() => chooseKind(k)}>{KIND_LABEL[k]}</button>
-                  ))}
-                </div>
-              </div>
+              {!isTransferTx && (
+                <>
+                  {showKind && (
+                    <div>
+                      <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Kind</div>
+                      <div className="flex flex-wrap gap-2">
+                        {KINDS.map((k) => (
+                          <button key={k} type="button" className="m-chip" data-on={kind === k} onClick={() => chooseKind(k)}>{KIND_LABEL[k]}</button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
-              <div>
-                <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Category</div>
-                <div className="flex flex-wrap gap-2">
-                  {(filteredCats.length ? filteredCats : cats).map((c) => (
-                    <button key={c.name} type="button" className="m-chip" data-on={category === c.name} onClick={() => setCategory(c.name)}>{c.name}</button>
-                  ))}
-                </div>
-              </div>
+                  <div>
+                    <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Category</div>
+                    <div className="flex flex-wrap gap-2">
+                      {categoryOptions.map((c) => (
+                        <button key={c} type="button" className="m-chip" data-on={category === c} onClick={() => setCategory(c)}>{c}</button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
 
-              {!editing && (
+              {/* Transfer: From → To */}
+              {isTransferTx && !editing && (
+                <>
+                  <label className="block">
+                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">From</span>
+                    <select
+                      className="m-input"
+                      value={walletId}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setWalletId(v);
+                        if (v && toWalletId === v) setToWalletId("");
+                      }}
+                    >
+                      <option value="">Pick an account</option>
+                      {activeWallets.map((w) => (
+                        <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">To</span>
+                    <select className="m-input" value={toWalletId} onChange={(e) => setToWalletId(e.target.value)}>
+                      <option value="">Pick an account</option>
+                      {activeWallets.filter((w) => String(w.id) !== walletId).map((w) => (
+                        <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {activeWallet && toWallet ? (
+                    <span className="block text-[12px] text-[color:var(--purch-taupe)]">
+                      Moves {peso(totalAmount, 2)} from {activeWallet.name} to {toWallet.name}. Both balances update; it is not counted as spending.
+                    </span>
+                  ) : activeWallets.length < 2 ? (
+                    <span className="block text-[12px] text-[color:var(--purch-taupe)]">Add at least two accounts in Accounts to log a transfer.</span>
+                  ) : null}
+                </>
+              )}
+
+              {/* Outflow: paid from */}
+              {isOutflowType(txType) && !editing && (
                 <label className="block">
                   <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Paid from (optional)</span>
                   <select className="m-input" value={walletId} onChange={(e) => setWalletId(e.target.value)}>
-                    <option value="">No account (just track the spend)</option>
-                    {wallets.filter((w) => !w.is_archived).map((w) => (
+                    <option value="">No account (just track it)</option>
+                    {activeWallets.map((w) => (
                       <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
                     ))}
                   </select>
-                  {activeWallet && <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">Saving will subtract {peso(num(amount), 2)} from {activeWallet.name}.</span>}
+                  {activeWallet && (
+                    <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
+                      Saving will subtract {peso(totalAmount, 2)} from {activeWallet.name}.
+                    </span>
+                  )}
                 </label>
               )}
+
+              {/* Inflow: deposit to + optional split across other wallets */}
+              {isInflowTx && !editing && (
+                <>
+                  <label className="block">
+                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Deposit to (optional)</span>
+                    <select
+                      className="m-input"
+                      value={walletId}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setWalletId(v);
+                        if (v) setSplits((prev) => prev.filter((s) => s.walletId !== v));
+                      }}
+                    >
+                      <option value="">No primary account</option>
+                      {activeWallets.map((w) => (
+                        <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
+                      ))}
+                    </select>
+                    {activeWallet && (
+                      <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
+                        Adds {splits.length > 0 ? "what remains" : peso(totalAmount, 2)} to {activeWallet.name}.
+                      </span>
+                    )}
+                  </label>
+
+                  {activeWallets.length > 0 ? (
+                    <div className="rounded-2xl border border-[#e8e8ee] bg-[#fafafa] p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                          Split to other wallets <span className="font-normal text-[#7a7a87]">(optional)</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={addSplit}
+                          disabled={!canAddSplit}
+                          className="shrink-0 text-[12.5px] font-semibold text-[#5b4bc4] disabled:opacity-40"
+                        >
+                          + Add wallet
+                        </button>
+                      </div>
+
+                      {splits.length === 0 ? (
+                        <p className="m-0 mt-1.5 text-[12px] leading-relaxed text-[#7a7a87]">
+                          Send part of this {txType === "borrowed" ? "money" : "income"} straight to another bank or wallet — each one gets its own record and balance update.
+                        </p>
+                      ) : (
+                        <div className="mt-2.5 flex flex-col gap-2">
+                          {splits.map((s) => (
+                            <div key={s.key} className="flex items-center gap-2">
+                              <select
+                                className="m-input min-w-0 flex-1 !py-2"
+                                value={s.walletId}
+                                aria-label="Split wallet"
+                                onChange={(e) => updateSplit(s.key, { walletId: e.target.value })}
+                              >
+                                <option value="">Pick a wallet</option>
+                                {activeWallets.map((w) => (
+                                  <option key={w.id} value={w.id}>{w.name}</option>
+                                ))}
+                              </select>
+                              <input
+                                className="m-input w-[108px] shrink-0 !py-2 text-right"
+                                type="number"
+                                inputMode="decimal"
+                                min={0}
+                                step="any"
+                                placeholder="₱0"
+                                aria-label="Split amount"
+                                value={s.amount}
+                                onChange={(e) => updateSplit(s.key, { amount: e.target.value })}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeSplit(s.key)}
+                                aria-label="Remove split"
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f0f0f3] text-[#5f5f6e]"
+                              >
+                                <X size={15} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {allocationNote && (
+                        <div
+                          className="mt-2 text-[12px] leading-relaxed"
+                          style={{ color: allocationNote.includes("more than") ? "#b91c1c" : "#5f5f6e" }}
+                        >
+                          {allocationNote}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="block text-[12px] text-[color:var(--purch-taupe)]">
+                      Add an account in Accounts first if you want this to update a wallet balance or split across wallets.
+                    </span>
+                  )}
+                </>
+              )}
+
               {editing?.wallet && (
-                <p className="m-0 text-[12px] text-[color:var(--purch-taupe)]">Account stays the same: {editing.wallet}. Changing the amount also corrects that account.</p>
+                <p className="m-0 text-[12px] text-[color:var(--purch-taupe)]">
+                  {isTransferTx
+                    ? `Accounts stay the same: ${editing.wallet}. Changing the amount also corrects both accounts.`
+                    : `Account stays the same: ${editing.wallet}. Changing the amount also corrects that account.`}
+                </p>
+              )}
+              {editing && isInflowTx && (
+                <p className="m-0 text-[12px] text-[color:var(--purch-taupe)]">
+                  Tip: split income entries show as separate records per wallet — edit or delete each one on its own.
+                </p>
               )}
 
               {formError && <div className="rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] text-[#dc2626]">{formError}</div>}
@@ -324,7 +770,7 @@ export default function LogPage() {
                 {editing && (
                   <button type="button" className="m-btn m-btn-ghost !w-auto px-5 text-[#c2410c]" disabled={saving} onClick={remove}>Delete</button>
                 )}
-                <button type="button" className="m-btn" disabled={saving} onClick={save}>{saving ? "Saving…" : editing ? "Save changes" : "Save expense"}</button>
+                <button type="button" className="m-btn" disabled={saving} onClick={save}>{saveLabel}</button>
               </div>
             </div>
           </div>

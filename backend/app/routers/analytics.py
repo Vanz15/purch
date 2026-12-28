@@ -146,12 +146,12 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
             "unavailable": True,
         }
     spend_filter = (
-        " AND transaction_type NOT IN ('received', 'borrowed')"
+        " AND transaction_type NOT IN ('received', 'borrowed', 'transfer')"
         if supports_transaction_type(engine)
         else ""
     )
     budget_spend_filter = (
-        " AND t.transaction_type NOT IN ('received', 'borrowed')"
+        " AND t.transaction_type NOT IN ('received', 'borrowed', 'transfer')"
         if supports_transaction_type(engine)
         else ""
     )
@@ -232,8 +232,9 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                     "SELECT item, amount, category, tx_timestamp FROM transactions "
                     "WHERE user_id = :uid "
                     "AND tx_timestamp >= (:month_start)::timestamp "
-                    "AND tx_timestamp < (:month_end)::timestamp "
-                    "ORDER BY tx_timestamp DESC LIMIT :lim"
+                    "AND tx_timestamp < (:month_end)::timestamp"
+                    + spend_filter
+                    + " ORDER BY tx_timestamp DESC LIMIT :lim"
                 ),
                 {**window, "lim": _RECENT_LIMIT},
             ).all()

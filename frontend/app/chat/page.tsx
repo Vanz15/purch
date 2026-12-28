@@ -698,7 +698,7 @@ export default function ChatPage() {
               <PouchMascot mood={liveMood} size={34} className="-my-2 shrink-0" label={`Purch assistant, ${liveMood}`} />
             )}
             <div className="min-w-0">
-              <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Advisor</h1>
+              <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Personal Assistant</h1>
               <p className="m-0 mt-0.5 truncate text-[12.5px] text-[#63636f]">Log, plan, and move money in plain words.</p>
             </div>
           </div>

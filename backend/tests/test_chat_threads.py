@@ -78,6 +78,33 @@ def test_chat_thread_routes_validate_and_scope(monkeypatch):
     assert out["deleted"] is True and deleted == {"uid": "alice", "tid": "abc12345"}
 
 
+def test_ensure_schema_isolates_each_ddl_statement():
+    # One failing statement (e.g. RLS policy when not table owner) must not
+    # abort the transaction that creates the tables.
+    executed = []
+
+    class _Conn:
+        def execute(self, stmt):
+            if len(executed) == 3:
+                executed.append("FAILED")
+                raise RuntimeError("must be owner of table")
+            executed.append("ok")
+
+    class _Ctx:
+        def __enter__(self):
+            return _Conn()
+
+        def __exit__(self, *a):
+            return False
+
+    class _Engine:
+        def begin(self):
+            return _Ctx()
+
+    assert chat_store.ensure_schema(_Engine()) is True
+    assert executed == ["ok", "ok", "ok", "FAILED"] + ["ok"] * (len(chat_store._SCHEMA_STATEMENTS) - 4)
+
+
 def test_chat_thread_routes_report_503_until_migrated(monkeypatch):
     monkeypatch.setattr(chat_store, "available", lambda: False)
     with pytest.raises(HTTPException) as exc:

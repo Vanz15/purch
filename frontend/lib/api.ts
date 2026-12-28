@@ -259,6 +259,7 @@ export interface TransactionRow {
   amount: number;
   amount_display?: string;
   category: string;
+  transaction_type?: string;
   wallet?: string;
   tx_timestamp: string;
 }
@@ -371,12 +372,23 @@ export const api = {
       const qs = params.toString();
       return cachedJson(`transactions:${qs}`, () => retryFetch<any>(`/api/transactions${qs ? `?${qs}` : ""}`));
     },
-    create: (body: { item: string; amount: number; category: string; wallet_id?: number | null; tx_date?: string }) =>
-      // Not retried: a retried POST could duplicate an expense.
+    create: (body: {
+      item: string;
+      amount: number;
+      category: string;
+      transaction_type?: string;
+      wallet_id?: number | null;
+      to_wallet_id?: number | null;
+      splits?: { wallet_id: number; amount: number }[];
+      tx_date?: string;
+    }) =>
+      // Not retried: a retried POST could duplicate an entry.
       after(
         authedFetch("/api/transactions", { method: "POST", body: JSON.stringify(body) }) as Promise<{
           ok: boolean;
           transaction_id: number;
+          transaction_ids?: number[];
+          transaction_type?: string;
           wallet_balance?: number | null;
         }>,
         "transactions", "analytics", "wallets"

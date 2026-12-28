@@ -595,7 +595,16 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                 mood = "happy" if response_text.startswith(("Deleted.", "Updated!")) else "oops"
             else:
                 # ---- Branch 6: full agent round-trip -----------------------
-                result = backend.run_agent(user_id, prompt, req.history)
+                agent_history = req.history or []
+                if not agent_history:
+                    try:
+                        from app.services import chat_store
+
+                        if chat_store.available():
+                            agent_history = chat_store.latest_thread_messages(user_id, 8)
+                    except Exception:
+                        agent_history = []
+                result = backend.run_agent(user_id, prompt, agent_history)
                 response_text = result.get("response") or ""
                 mood = str(result.get("mood") or "")
                 if result.get("wallet_changed"):

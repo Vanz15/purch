@@ -50,9 +50,24 @@ _BUDGET_ZERO_RE = re.compile(
 )
 
 _QUERY_RE = re.compile(
-    r"^(?:how\s+much|how\s+many|what\s+did\s+i\s+spend|what\s+have\s+i\s+spent|"
-    r"show\s+(?:me\s+)?(?:my\s+)?|list\s+(?:my\s+)?|what\s+categories|"
-    r"what\s+are\s+my\s+categories|how\s+much\s+is\s+left)\b",
+    r"^(?:"
+    r"how\s+much\s+(?:did|have|do)\s+i\b|"
+    r"how\s+much\s+(?:is\s+)?(?:left|remaining|spent)\b|"
+    r"how\s+many\s+(?:transactions|purchases|expenses|entries)\b|"
+    r"how\s+many\s+times\s+did\s+i\b|"
+    r"what\s+did\s+i\s+spend|what\s+have\s+i\s+spent|"
+    r"show\s+(?:me\s+)?(?:my\s+)?(?:spending|expenses|transactions|budgets?|wallets?)|"
+    r"list\s+(?:my\s+)?(?:spending|expenses|transactions|budgets?|wallets?)|"
+    r"what\s+are\s+my\s+categories"
+    r")",
+    re.I,
+)
+
+# General money questions ("what is inflation?", "why is my budget short?").
+# Requests ("can you transfer...") and multi-clause messages are left to the
+# wallet parser / LLM decomposer so commands still execute.
+_QUESTION_RE = re.compile(
+    r"^(?:what|why|how|is|are|does|do|did|explain|tell\s+me|which|when|where|who)\b",
     re.I,
 )
 
@@ -111,11 +126,16 @@ def fast_actions(user_id: str, message: str) -> list[dict] | None:
 
         if wallet_backend.available():
             wallets = wallet_backend.list_wallets(user_id)
-            parsed = parse_wallet_action(text, wallets)
+            # "Can you transfer 500 from GCash to Cash?" is a command, not a
+            # question to the advisor. Strip the polite request wrapper.
+            wallet_text = re.sub(
+                r"^(?:can|could|would|will)\s+you\s+(?:please\s+)?", "", text, flags=re.I
+            ).strip()
+            parsed = parse_wallet_action(wallet_text, wallets)
             if parsed is not None:
                 if parsed.get("action") == "transfer" and parsed.get("verb") == "send" and not parsed.get("has_from"):
                     return None  # "send 500 to Maria" is a payment, not a transfer
-                return [{"action_type": "wallet_action", "raw_segment": text}]
+                return [{"action_type": "wallet_action", "raw_segment": wallet_text}]
     except Exception:
         pass
 
@@ -132,5 +152,10 @@ def fast_actions(user_id: str, message: str) -> list[dict] | None:
                 item = (m.group("item") or "").strip()
                 if amount > 0 and item and len(item.split()) <= 5:
                     return [{"action_type": "log_transaction", "raw_segment": text}]
+
+    # General money question -> advisor directly (one LLM call, no
+    # decomposer). Personal spending queries were already caught above.
+    if text.endswith("?") or _QUESTION_RE.match(text):
+        return [{"action_type": "advice", "raw_segment": text}]
 
     return None

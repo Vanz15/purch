@@ -13,7 +13,7 @@ from sqlalchemy import text
 from app.deps import get_current_user_id
 from app.services import bootstrap as backend
 from app.services import wallet_backend as wallet_service
-from app.services.db_backend import get_engine
+from app.services.db_backend import VALID_TRANSACTION_TYPES, get_engine, supports_transaction_type
 from app.routers.analytics import _cache, _cache_times
 
 logger = logging.getLogger("purch.transactions")
@@ -35,6 +35,7 @@ class TransactionRow(BaseModel):
     amount: float = 0.0
     amount_display: str = ""
     category: str = ""
+    transaction_type: str = "purchase"
     tx_timestamp: str = ""
     wallet: str = ""
 
@@ -60,6 +61,7 @@ async def list_transactions(
         params["q"] = f"%{q}%"
 
     where = " AND ".join(clauses)
+    type_expr = "COALESCE(transaction_type, 'purchase')" if supports_transaction_type(engine) else "'purchase'"
     rows = []
     try:
         with engine.connect() as conn:
@@ -67,7 +69,8 @@ async def list_transactions(
             try:
                 rows = conn.execute(
                     text(
-                        f"SELECT id, item, amount, category, COALESCE(wallet, '') as wallet, tx_timestamp "
+                        f"SELECT id, item, amount, category, COALESCE(wallet, '') as wallet, "
+                        f"{type_expr} as transaction_type, tx_timestamp "
                         f"FROM transactions WHERE {where} "
                         f"ORDER BY tx_timestamp DESC LIMIT :lim"
                     ),
@@ -80,7 +83,8 @@ async def list_transactions(
             with engine.connect() as conn:
                 rows = conn.execute(
                     text(
-                        f"SELECT id, item, amount, category, '' as wallet, tx_timestamp "
+                        f"SELECT id, item, amount, category, '' as wallet, "
+                        f"{type_expr} as transaction_type, tx_timestamp "
                         f"FROM transactions WHERE {where} "
                         f"ORDER BY tx_timestamp DESC LIMIT :lim"
                     ),
@@ -121,7 +125,8 @@ async def list_transactions(
                 amount_display=backend.money(amt) if hasattr(backend, "money") else f"₱{amt:.2f}",
                 category=str(r[3] or ""),
                 wallet=str(r[4] or ""),
-                tx_timestamp=_fmt(r[5]),
+                transaction_type=str(r[5] or "purchase"),
+                tx_timestamp=_fmt(r[6]),
             )
         )
     return {
@@ -131,11 +136,21 @@ async def list_transactions(
     }
 
 
-class TransactionCreate(BaseModel):
-    item: str
+class TransactionSplit(BaseModel):
+    wallet_id: int
     amount: float
-    category: str
+
+
+class TransactionCreate(BaseModel):
+    item: str = ""
+    amount: float
+    category: str = ""
+    # purchase | given | received | lent | borrowed | transfer
+    transaction_type: str = "purchase"
     wallet_id: int | None = None
+    to_wallet_id: int | None = None
+    # Income / borrowed only: extra wallets to split this amount into.
+    splits: list[TransactionSplit] | None = None
     tx_date: str | None = None
 
 
@@ -144,14 +159,22 @@ async def create_transaction(
     body: TransactionCreate,
     user_id: str = Depends(get_current_user_id),
 ):
-    """Manual purchase entry. Same write path as chat: insert transaction,
-    then subtract from the chosen wallet when one is given."""
+    """Manual Log entry. Mirrors chat: purchases/given/lent subtract from the
+    chosen wallet, received/borrowed add to it, transfers move money between
+    two own wallets, and income/borrowed can be split across wallets."""
     if not backend.is_postgres():
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
-    item = " ".join((body.item or "").split())
+    tx_type = (body.transaction_type or "purchase").strip().lower()
+    if tx_type not in VALID_TRANSACTION_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported transaction type.")
+    raw_item = " ".join((body.item or "").split())
     category = " ".join((body.category or "").split())
-    if not item or not category:
-        raise HTTPException(status_code=400, detail="Item and category are required.")
+    if tx_type != "transfer" and not raw_item:
+        raise HTTPException(status_code=400, detail="Add a short description.")
+    if tx_type != "transfer" and not category:
+        raise HTTPException(status_code=400, detail="Pick a category.")
+    if tx_type == "transfer":
+        category = "Transfer"
     try:
         amount = float(body.amount)
     except (TypeError, ValueError):
@@ -166,20 +189,166 @@ async def create_transaction(
         except ValueError:
             raise HTTPException(status_code=400, detail="tx_date must be YYYY-MM-DD.")
 
+    # ── Transfer: one Log entry, two wallet ledger rows ──────────────────
+    if tx_type == "transfer":
+        if body.wallet_id is None or body.to_wallet_id is None:
+            raise HTTPException(status_code=400, detail="Pick the account to move money from and to.")
+        if int(body.wallet_id) == int(body.to_wallet_id):
+            raise HTTPException(status_code=400, detail="Pick two different accounts for a transfer.")
+        src = wallet_service.get_wallet(user_id, int(body.wallet_id))
+        dst = wallet_service.get_wallet(user_id, int(body.to_wallet_id))
+        if src is None or dst is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
+        available = float(src.get("balance") or 0)
+        if available + 0.005 < amount:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{src['name']} only has ₱{wallet_service.money(available)}. Can't move ₱{wallet_service.money(amount)}.",
+            )
+        item = raw_item or f"Transfer to {dst['name']}"
+        wallet_label = f"{src['name']} → {dst['name']}"
+        try:
+            tx_id = backend.insert_transaction(
+                user_id,
+                raw_text=item,
+                item=item,
+                amount=amount,
+                category="Transfer",
+                tx_date=tx_date,
+                wallet=wallet_label,
+                transaction_type="transfer",
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:  # pragma: no cover - defensive
+            logger.exception(f"transfer create failed: {e}")
+            raise HTTPException(status_code=500, detail="Could not save transfer.")
+        try:
+            updated_src, updated_dst = wallet_service.transfer(
+                user_id, int(src["id"]), int(dst["id"]), amount, transaction_id=tx_id
+            )
+        except Exception as e:
+            # Don't leave a transfer record whose balances never moved.
+            try:
+                backend.delete_transaction(tx_id, user_id=user_id)
+            except Exception:
+                logger.exception(f"could not clean up failed transfer {tx_id}")
+            if isinstance(e, ValueError):
+                raise HTTPException(status_code=400, detail=str(e))
+            logger.exception(f"transfer wallet update failed: {e}")
+            raise HTTPException(status_code=500, detail="Could not update account balances.")
+        _invalidate_analytics_cache(user_id)
+        return {
+            "ok": True,
+            "transaction_id": tx_id,
+            "transaction_ids": [tx_id],
+            "transaction_type": "transfer",
+            "wallet_balance": updated_src.get("balance"),
+            "to_wallet_balance": updated_dst.get("balance"),
+        }
+
+    # ── Income / borrowed split across wallets ───────────────────────────
+    splits = body.splits or []
+    if splits and tx_type not in ("received", "borrowed"):
+        raise HTTPException(status_code=400, detail="Splitting is only available for income or borrowed money.")
+    if splits:
+        allocations: list[tuple[dict, float]] = []
+        seen: set[int] = set()
+        if body.wallet_id is not None:
+            seen.add(int(body.wallet_id))
+        split_total = 0.0
+        for s in splits:
+            wid = int(s.wallet_id)
+            if wid in seen:
+                raise HTTPException(status_code=400, detail="Each wallet can only appear once.")
+            seen.add(wid)
+            try:
+                split_amount = float(s.amount)
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Each split amount must be a number.")
+            if not math.isfinite(split_amount) or split_amount <= 0:
+                raise HTTPException(status_code=400, detail="Each split amount must be greater than zero.")
+            split_amount = round(split_amount, 2)
+            wallet = wallet_service.get_wallet(user_id, wid)
+            if wallet is None:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            split_total += split_amount
+            allocations.append((wallet, split_amount))
+        split_total = round(split_total, 2)
+        if split_total > amount + 0.004:
+            raise HTTPException(status_code=400, detail="Split amounts cannot be more than the total.")
+        primary = None
+        if body.wallet_id is not None:
+            primary = wallet_service.get_wallet(user_id, int(body.wallet_id))
+            if primary is None:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            remainder = round(amount - split_total, 2)
+            if remainder > 0.004:
+                allocations.insert(0, (primary, remainder))
+        elif abs(split_total - amount) > 0.005:
+            raise HTTPException(
+                status_code=400,
+                detail="Splits must add up to the full amount, or pick a primary account for the remainder.",
+            )
+        if not allocations:
+            raise HTTPException(status_code=400, detail="Nothing to allocate.")
+        tx_ids: list[int] = []
+        last_balance = None
+        try:
+            for wallet, alloc_amount in allocations:
+                tx_id = backend.insert_transaction(
+                    user_id,
+                    raw_text=raw_item,
+                    item=raw_item,
+                    amount=alloc_amount,
+                    category=category,
+                    tx_date=tx_date,
+                    wallet=wallet["name"],
+                    transaction_type=tx_type,
+                )
+                tx_ids.append(tx_id)
+                updated = wallet_service.apply_transaction(
+                    user_id, int(wallet["id"]), alloc_amount, raw_item, tx_id, tx_type
+                )
+                if updated is None:
+                    raise RuntimeError("wallet update failed")
+                last_balance = updated.get("balance")
+        except Exception as e:
+            for done_id in tx_ids:
+                try:
+                    backend.delete_transaction(done_id, user_id=user_id)
+                except Exception:
+                    logger.exception(f"could not clean up split transaction {done_id}")
+            if isinstance(e, ValueError):
+                raise HTTPException(status_code=400, detail=str(e))
+            logger.exception(f"split transaction create failed: {e}")
+            raise HTTPException(status_code=500, detail="Could not save transaction.")
+        _invalidate_analytics_cache(user_id)
+        return {
+            "ok": True,
+            "transaction_id": tx_ids[0] if tx_ids else None,
+            "transaction_ids": tx_ids,
+            "transaction_type": tx_type,
+            "wallet_balance": last_balance,
+            "allocations": [{"wallet": w["name"], "amount": a} for w, a in allocations],
+        }
+
+    # ── Single entry (expense, given, lent, income, borrowed) ────────────
     wallet = None
     if body.wallet_id is not None:
-        wallet = wallet_service.get_wallet(user_id, body.wallet_id)
+        wallet = wallet_service.get_wallet(user_id, int(body.wallet_id))
         if wallet is None:
             raise HTTPException(status_code=404, detail="Account not found.")
     try:
         tx_id = backend.insert_transaction(
             user_id,
-            raw_text=item,
-            item=item,
+            raw_text=raw_item,
+            item=raw_item,
             amount=amount,
             category=category,
             tx_date=tx_date,
             wallet=wallet["name"] if wallet else None,
+            transaction_type=tx_type,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -189,18 +358,31 @@ async def create_transaction(
 
     wallet_balance = None
     if wallet is not None:
-        updated_wallet = wallet_service.apply_transaction(
-            user_id, wallet["id"], amount, item, tx_id, "purchase"
-        )
-        if updated_wallet is None:
-            logger.error(f"wallet update failed after transaction {tx_id} was saved")
+        try:
+            updated_wallet = wallet_service.apply_transaction(
+                user_id, int(wallet["id"]), amount, raw_item, tx_id, tx_type
+            )
+            if updated_wallet is None:
+                raise RuntimeError("wallet update failed")
+            wallet_balance = updated_wallet.get("balance")
+        except Exception as e:
+            try:
+                backend.delete_transaction(tx_id, user_id=user_id)
+            except Exception:
+                logger.exception(f"could not clean up failed transaction {tx_id}")
+            logger.exception(f"wallet update failed after transaction {tx_id} was saved: {e}")
             raise HTTPException(
                 status_code=500,
-                detail="Transaction saved but the account balance could not be updated.",
+                detail="Could not update the account balance. Nothing was saved.",
             )
-        wallet_balance = updated_wallet.get("balance")
     _invalidate_analytics_cache(user_id)
-    return {"ok": True, "transaction_id": tx_id, "wallet_balance": wallet_balance}
+    return {
+        "ok": True,
+        "transaction_id": tx_id,
+        "transaction_ids": [tx_id],
+        "transaction_type": tx_type,
+        "wallet_balance": wallet_balance,
+    }
 
 
 class TransactionUpdate(BaseModel):

@@ -58,9 +58,22 @@ def test_simple_purchases_route_to_log():
     assert _kind("coffee 150 gcash then set food budget to 3000") is None
     assert _kind("is coffee 150 worth it?") == "advice"
     assert _kind("how much did I spend on coffee") == "query_transactions"
+    assert _kind("how much is left in my food budget?") == "query_transactions"
     assert _kind("set food budget to 3000") == "set_budget"
     assert _kind("remove my food budget") == "zero_budget"
     assert _kind("delete my food budget") == "delete_budget"
+
+
+def test_general_money_questions_route_to_advisor(wallets):
+    # Questions are not spending queries and must reach the advisor directly.
+    assert _kind("what is inflation?") == "advice"
+    assert _kind("why is my budget short this month?") == "advice"
+    assert _kind("how much is an iPhone 17?") == "advice"
+    assert _kind("what are SSS contribution rates in 2026?") == "advice"
+    assert _kind("is crypto risky for me?") == "advice"
+    assert _kind("explain emergency funds") == "advice"
+    # Polite action requests still execute rather than turning into advice.
+    assert _kind("can you transfer 500 from Gcash to Cash?") == "wallet_action"
 
 
 def test_wallet_commands_skip_llm_entirely(wallets):

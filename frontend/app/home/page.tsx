@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as ReactUIEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, AnalyticsResponse } from "@/lib/api";
+import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { api, AnalyticsResponse, WalletRow } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
@@ -39,25 +40,34 @@ export default function HomePage() {
   const auth = useAuthGuard();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
+  const [wallets, setWallets] = useState<WalletRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [parts, setParts] = useState<Record<string, SpendCategory[]>>({});
+  const [slide, setSlide] = useState(0);
+  const slidesRef = useRef<HTMLDivElement>(null);
+  const scrollTargetRef = useRef<number | null>(null);
+  const SLIDE_COUNT = 2;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const [p, a] = await Promise.all([api.profile.get(), api.analytics.get(0, 0)]);
+      const [p, a, w] = await Promise.all([
+        api.profile.get(),
+        api.analytics.get(0, 0),
+        api.wallets.list(false).catch(() => ({ wallets: [] as WalletRow[] })),
+      ]);
       if (!p.onboarding_complete) {
         router.replace("/onboarding");
         return;
       }
       setProfile(normalizeProfile(p.profile));
       setAnalytics(a);
+      setWallets((w?.wallets || []).filter((x: WalletRow) => !x.is_archived));
       // Warm the cache so Log opens without a loading screen.
       api.transactions.list({ limit: 200 }).catch(() => {});
-      api.wallets.list(false).catch(() => {});
     } catch (e: any) {
       setError(e?.message || "Could not load your dashboard.");
     } finally {
@@ -112,6 +122,25 @@ export default function HomePage() {
       });
   }, [profile, analytics, parts]);
 
+  // Category limits at or above 80% this month → alert banner (same threshold
+  // the chat uses after logging a purchase).
+  const limitAlerts = useMemo(() => {
+    if (!profile) return [];
+    const spentBy = new Map<string, number>();
+    for (const c of analytics?.categories || []) {
+      spentBy.set(String(c.category || "").trim().toLowerCase(), Number(c.total) || 0);
+    }
+    return profile.categories
+      .filter((c) => Number(c.monthly_limit) > 0)
+      .map((c) => {
+        const limit = Number(c.monthly_limit) || 0;
+        const spent = spentBy.get(c.name.trim().toLowerCase()) ?? 0;
+        return { name: c.name, limit, spent, pct: limit > 0 ? spent / limit : 0 };
+      })
+      .filter((a) => a.pct >= 0.8)
+      .sort((a, b) => b.pct - a.pct);
+  }, [profile, analytics]);
+
   const todayStr = localISODate(new Date());
   const checkins = profile?.checkins || [];
   const streakHistory = useMemo<StreakDay[]>(() => {
@@ -144,6 +173,28 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, analytics, todayStr]);
 
+  // Hero card 1: net worth from active wallets (same formula as Accounts).
+  const worth = useMemo(() => {
+    const active = wallets.filter((w) => !w.is_archived);
+    const isDebt = (t: string) => t === "Debt" || t === "Loan";
+    const debts = active.filter((w) => isDebt(w.wallet_type)).reduce((s, w) => s + Number(w.balance || 0), 0);
+    const owedToYou = active.filter((w) => w.wallet_type === "Lent").reduce((s, w) => s + Number(w.balance || 0), 0);
+    const cashAndSavings = active.filter((w) => !isDebt(w.wallet_type) && w.wallet_type !== "Lent").reduce((s, w) => s + Number(w.balance || 0), 0);
+    const assets = cashAndSavings + owedToYou;
+    const netWorth = assets - debts;
+    const total = assets + debts;
+    return {
+      count: active.length,
+      cashAndSavings,
+      owedToYou,
+      assets,
+      debts,
+      netWorth,
+      assetShare: total > 0 ? (assets / total) * 100 : 0,
+      debtShare: total > 0 ? (debts / total) * 100 : 0,
+    };
+  }, [wallets]);
+
   const view = useMemo(() => {
     if (!profile) return null;
     const a = analyzeProfile(profile);
@@ -161,6 +212,29 @@ export default function HomePage() {
     if (plan > 0 && spent > plan) note = `You are ${peso(spent - plan)} over your ${peso(plan)} plan this month. Ease off wants until the month closes.`;
     return { a, spent, plan, left, pct, byKind, recent: analytics?.recent || [], nextDue, note, monthLabel: analytics?.month_label || "This month" };
   }, [profile, analytics]);
+
+  function goToSlide(index: number) {
+    const next = Math.max(0, Math.min(SLIDE_COUNT - 1, index));
+    if (next === slide) return;
+    scrollTargetRef.current = next;
+    setSlide(next);
+    const el = slidesRef.current;
+    if (el) el.scrollTo({ left: next * el.clientWidth, behavior: "smooth" });
+  }
+
+  function onSlidesScroll(e: ReactUIEvent<HTMLDivElement>) {
+    const el = e.currentTarget;
+    const idx = Math.max(0, Math.min(SLIDE_COUNT - 1, Math.round(el.scrollLeft / Math.max(1, el.clientWidth))));
+    if (scrollTargetRef.current !== null) {
+      // Programmatic smooth scroll: wait until the target slide is reached so
+      // the dots don't flicker through the intermediate position.
+      if (idx === scrollTargetRef.current) scrollTargetRef.current = null;
+      return;
+    }
+    if (idx !== slide) setSlide(idx);
+  }
+
+
 
   if (!auth.ready || loading) {
     return (
@@ -222,7 +296,6 @@ export default function HomePage() {
             history={streakHistory}
             today={checkins.includes(todayStr)}
             deadline={new Date(new Date().setHours(23, 59, 59, 999))}
-            freezes={0}
             best={bestStreak(checkins)}
             date={todayStr}
             title="Daily money check-in"
@@ -232,31 +305,179 @@ export default function HomePage() {
           />
         </section>
 
-        {/* One number that matters */}
-        <section className="mt-6 rounded-[26px] bg-[#15151f] p-5 text-white">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="text-[13px] font-medium text-white/70">Left to spend · {view.monthLabel}</span>
-            <span className="text-[13px] tabular-nums text-white/65">{view.pct.toFixed(0)}% used</span>
-          </div>
-          <div className={`mt-2 text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums ${view.left < 0 ? "text-[#ffb4a2]" : "text-white"}`}>
-            {view.plan > 0 ? peso(view.left) : "—"}
-          </div>
-          <p className="m-0 mt-2.5 text-[13px] text-white/65">
-            {view.plan > 0 ? `${peso(view.spent)} spent of your ${peso(view.plan)} plan` : "Set category limits in Plan to see what is left."}
-          </p>
-          <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-            <div className="h-full rounded-full" style={{ width: `${view.pct}%`, background: view.left < 0 ? "#ff9b85" : "#c7b8ff" }} />
-          </div>
-          <div className="mt-5 grid grid-cols-3 gap-3 border-t border-white/10 pt-4">
-            {(["need", "want", "giving"] as const).map((k) => (
-              <div key={k}>
-                <div className="flex items-center gap-1.5 text-[12px] text-white/65">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: KIND_META[k].dot }} />
-                  {KIND_META[k].label}
-                </div>
-                <div className="mt-1 text-[16px] font-semibold tabular-nums text-white">{peso(view.byKind[k])}</div>
+        {/* Category limits close to (or past) their monthly cap */}
+        {limitAlerts.length > 0 && (
+          <section className="mt-4 flex flex-col gap-2" aria-label="Category limit alerts">
+            {limitAlerts.map((a) => {
+              const over = a.spent > a.limit;
+              const pct = Math.round(a.pct * 100);
+              return (
+                <Link
+                  key={a.name}
+                  href="/plan"
+                  className="block rounded-2xl border px-3.5 py-3 no-underline transition-transform active:scale-[0.99]"
+                  style={{
+                    background: over ? "#fef2f2" : "#fff8ec",
+                    borderColor: over ? "#fecaca" : "#fde3b4",
+                  }}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <TriangleAlert
+                      size={17}
+                      className="mt-0.5 shrink-0"
+                      style={{ color: over ? "#b91c1c" : "#b45309" }}
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13.5px] font-semibold" style={{ color: over ? "#991b1b" : "#92400e" }}>
+                        {over ? `${a.name} limit reached` : `${a.name} is at ${pct}% of its limit`}
+                      </div>
+                      <div className="mt-0.5 text-[12.5px] leading-relaxed" style={{ color: over ? "#b91c1c" : "#a16207" }}>
+                        {over
+                          ? `${peso(a.spent, 2)} spent of ${peso(a.limit)} — ${peso(a.spent - a.limit, 2)} over this month.`
+                          : `${peso(a.spent, 2)} spent of ${peso(a.limit)} — ${peso(a.limit - a.spent, 2)} left this month.`}
+                      </div>
+                    </div>
+                    <span className="whitespace-nowrap pt-0.5 text-[12px] font-semibold" style={{ color: over ? "#991b1b" : "#92400e" }}>
+                      Adjust
+                    </span>
+                  </div>
+                </Link>
+              );
+            })}
+          </section>
+        )}
+
+        {/* Money overview slideshow: swipe left/right. Slide 1 = Net worth, slide 2 = Left to spend. */}
+        <section className="mt-6" aria-label="Money overview">
+          <div
+            ref={slidesRef}
+            onScroll={onSlidesScroll}
+            onPointerDown={() => { scrollTargetRef.current = null; }}
+            className="home-slides flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain rounded-[26px]"
+            role="region"
+            aria-roledescription="carousel"
+            aria-label="Money overview cards"
+          >
+            {/* Slide 1 (default): Net worth */}
+            <article
+              role="group"
+              aria-roledescription="slide"
+              aria-label="1 of 2: Net worth"
+              className="w-full min-w-full shrink-0 snap-center snap-always rounded-[26px] bg-[#15151f] p-5 text-white"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-white/70">Net worth · All accounts</span>
+                <span className="text-[13px] tabular-nums text-white/65">
+                  {worth.count === 0 ? "No accounts yet" : `${worth.count} ${worth.count === 1 ? "account" : "accounts"}`}
+                </span>
               </div>
-            ))}
+              <div className={`mt-2 text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums ${worth.netWorth < 0 ? "text-[#ffb4a2]" : "text-white"}`}>
+                {worth.netWorth < 0 ? `-${peso(Math.abs(worth.netWorth))}` : peso(worth.netWorth)}
+              </div>
+              <p className="m-0 mt-2.5 text-[13px] text-white/65">
+                {worth.count === 0
+                  ? "Add a wallet in Accounts to see your net worth."
+                  : `${peso(worth.assets)} assets − ${peso(worth.debts)} debts`}
+              </p>
+              <div className="mt-4 flex h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                {worth.assets + worth.debts > 0 && (
+                  <>
+                    <div className="h-full" style={{ width: `${worth.assetShare}%`, background: "#c7b8ff" }} />
+                    <div className="h-full" style={{ width: `${worth.debtShare}%`, background: "#ff9b85" }} />
+                  </>
+                )}
+              </div>
+              <div className="mt-5 grid grid-cols-3 gap-3 border-t border-white/10 pt-4">
+                {[
+                  { key: "cash", label: "Cash & savings", value: worth.cashAndSavings, dot: "#9be3b4" },
+                  { key: "lent", label: "Owed to you", value: worth.owedToYou, dot: "#7dd3fc" },
+                  { key: "debt", label: "Debts", value: worth.debts, dot: "#ffb4a2" },
+                ].map((item) => (
+                  <div key={item.key}>
+                    <div className="flex items-center gap-1.5 text-[12px] text-white/65">
+                      <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: item.dot }} />
+                      {item.label}
+                    </div>
+                    <div className="mt-1 text-[16px] font-semibold tabular-nums text-white">{peso(item.value)}</div>
+                  </div>
+                ))}
+              </div>
+            </article>
+
+            {/* Slide 2: Left to spend (same as before) */}
+            <article
+              role="group"
+              aria-roledescription="slide"
+              aria-label="2 of 2: Left to spend"
+              className="w-full min-w-full shrink-0 snap-center snap-always rounded-[26px] bg-[#15151f] p-5 text-white"
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[13px] font-medium text-white/70">Left to spend · {view.monthLabel}</span>
+                <span className="text-[13px] tabular-nums text-white/65">{view.pct.toFixed(0)}% used</span>
+              </div>
+              <div className={`mt-2 text-[38px] font-semibold leading-none tracking-[-0.02em] tabular-nums ${view.left < 0 ? "text-[#ffb4a2]" : "text-white"}`}>
+                {view.plan > 0 ? peso(view.left) : "—"}
+              </div>
+              <p className="m-0 mt-2.5 text-[13px] text-white/65">
+                {view.plan > 0 ? `${peso(view.spent)} spent of your ${peso(view.plan)} plan` : "Set category limits in Plan to see what is left."}
+              </p>
+              <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                <div className="h-full rounded-full" style={{ width: `${view.pct}%`, background: view.left < 0 ? "#ff9b85" : "#c7b8ff" }} />
+              </div>
+              <div className="mt-5 grid grid-cols-3 gap-3 border-t border-white/10 pt-4">
+                {(["need", "want", "giving"] as const).map((k) => (
+                  <div key={k}>
+                    <div className="flex items-center gap-1.5 text-[12px] text-white/65">
+                      <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: KIND_META[k].dot }} />
+                      {KIND_META[k].label}
+                    </div>
+                    <div className="mt-1 text-[16px] font-semibold tabular-nums text-white">{peso(view.byKind[k])}</div>
+                  </div>
+                ))}
+              </div>
+            </article>
+          </div>
+
+          {/* Controls: dots + arrows. Swiping works on the cards themselves. */}
+          <div className="mt-3 flex items-center justify-between gap-3 px-1">
+            <span className="min-w-0 truncate text-[12px] font-medium text-[#7a7a87]" aria-live="polite">
+              {slide === 0 ? "Net worth" : "Left to spend"}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => goToSlide(slide - 1)}
+                disabled={slide === 0}
+                aria-label="Previous card"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e4e4ea] bg-white text-[#2a2a35] transition-opacity disabled:opacity-35"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+              </button>
+              <div className="flex items-center gap-1.5">
+                {[0, 1].map((i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => goToSlide(i)}
+                    aria-label={i === 0 ? "Show net worth card" : "Show left to spend card"}
+                    aria-current={slide === i ? "true" : undefined}
+                    className="h-2 rounded-full transition-all"
+                    style={{ width: slide === i ? 18 : 8, background: slide === i ? "#7c6edc" : "#d4d4dc" }}
+                  />
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => goToSlide(slide + 1)}
+                disabled={slide === SLIDE_COUNT - 1}
+                aria-label="Next card"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[#e4e4ea] bg-white text-[#2a2a35] transition-opacity disabled:opacity-35"
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+            <span className="text-[12px] tabular-nums text-[#7a7a87]">{slide + 1} / {SLIDE_COUNT}</span>
           </div>
         </section>
 

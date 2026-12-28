@@ -41,6 +41,60 @@ def _engine():
         return None
 
 
+_POLICY = "coalesce(auth.jwt() ->> 'email', auth.uid()::text) = user_id"
+_SCHEMA_STATEMENTS = [
+    "CREATE TABLE IF NOT EXISTS public.chat_threads ("
+    "id text primary key, user_id text not null, title text not null default '', "
+    "pinned boolean not null default false, generating boolean not null default false, "
+    "turns jsonb not null default '[]'::jsonb, "
+    "created_at timestamptz not null default now(), updated_at timestamptz not null default now())",
+    "CREATE INDEX IF NOT EXISTS chat_threads_user_updated_idx ON public.chat_threads (user_id, updated_at desc)",
+    "ALTER TABLE public.chat_threads ENABLE ROW LEVEL SECURITY",
+    'DROP POLICY IF EXISTS "Chat threads: owner full access" ON public.chat_threads',
+    f'CREATE POLICY "Chat threads: owner full access" ON public.chat_threads FOR ALL USING ({_POLICY}) WITH CHECK ({_POLICY})',
+    "CREATE TABLE IF NOT EXISTS public.chat_asks ("
+    "id bigserial primary key, user_id text not null, asked_at timestamptz not null default now())",
+    "CREATE INDEX IF NOT EXISTS chat_asks_user_asked_idx ON public.chat_asks (user_id, asked_at desc)",
+    "ALTER TABLE public.chat_asks ENABLE ROW LEVEL SECURITY",
+    'DROP POLICY IF EXISTS "Chat asks: owner full access" ON public.chat_asks',
+    f'CREATE POLICY "Chat asks: owner full access" ON public.chat_asks FOR ALL USING ({_POLICY}) WITH CHECK ({_POLICY})',
+]
+
+
+def ensure_schema(eng) -> bool:
+    """Create the chat_threads / chat_asks tables on first use if the SQL
+    migration hasn't been applied yet (idempotent, best-effort).
+
+    Each statement runs in its own transaction: in PostgreSQL one failed
+    statement aborts the whole transaction, which would otherwise roll back
+    the CREATE TABLEs too when only a later RLS policy statement fails.
+    """
+    from sqlalchemy import text
+
+    made = 0
+    for stmt in _SCHEMA_STATEMENTS:
+        try:
+            with eng.begin() as conn:
+                conn.execute(text(stmt))
+            made += 1
+        except Exception as exc:
+            # e.g. RLS policy needs table owner; tables still work for the backend
+            logger.warning(f"chat schema bootstrap statement skipped: {exc}")
+    return made > 0
+
+
+def _schema_ok(eng) -> bool:
+    try:
+        from sqlalchemy import text
+
+        with eng.connect() as conn:
+            conn.execute(text("SELECT 1 FROM chat_threads LIMIT 1"))
+            conn.execute(text("SELECT 1 FROM chat_asks LIMIT 1"))
+        return True
+    except Exception:
+        return False
+
+
 def available() -> bool:
     global _avail
     now = time.time()
@@ -49,17 +103,40 @@ def available() -> bool:
     ok = False
     eng = _engine()
     if eng is not None:
-        try:
-            from sqlalchemy import text
-
-            with eng.connect() as conn:
-                conn.execute(text("SELECT 1 FROM chat_threads LIMIT 1"))
-                conn.execute(text("SELECT 1 FROM chat_asks LIMIT 1"))
-            ok = True
-        except Exception:
-            ok = False
+        ok = _schema_ok(eng)
+        if not ok:
+            ensure_schema(eng)
+            ok = _schema_ok(eng)
     _avail = (ok, now)
     return ok
+
+
+def latest_thread_messages(user_id: str, max_messages: int = 8) -> list[dict]:
+    """Recent user/assistant messages from the account's latest saved chats
+    (used as advisor memory on a fresh device when the request has no history)."""
+    try:
+        for meta in list_threads(user_id)[:2]:
+            th = get_thread(user_id, meta["id"])
+            if not th:
+                continue
+            out: list[dict] = []
+            for turn in (th.get("turns") or [])[-4:]:
+                try:
+                    versions = turn.get("versions") or []
+                    v = versions[int(turn.get("active", 0))]
+                    text = str(v.get("text") or "").strip()
+                    if text:
+                        out.append({"role": "user", "content": text})
+                    ans = v.get("answer") or {}
+                    if ans.get("text"):
+                        out.append({"role": "assistant", "content": str(ans["text"])})
+                except Exception:
+                    continue
+            if out:
+                return out[-max_messages:]
+    except Exception:
+        pass
+    return []
 
 
 def valid_id(thread_id: str) -> bool:

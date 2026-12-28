@@ -571,11 +571,19 @@ def apply_transaction(
     return get_wallet(user_id, wallet_id)
 
 
-def transfer(user_id: str, from_id: int, to_id: int, amount: float) -> tuple[dict, dict]:
+def transfer(
+    user_id: str,
+    from_id: int,
+    to_id: int,
+    amount: float,
+    transaction_id: int | None = None,
+) -> tuple[dict, dict]:
     """Move money between two of the user's wallets, atomically.
 
     Writes two ledger rows (`transfer_out` on the source, `transfer_in` on
     the destination) and returns the refreshed (source, destination) dicts.
+    When `transaction_id` is given, both ledger rows link to that Log entry
+    so editing/deleting the entry reverses both balances correctly.
     Raises ValueError with a friendly message when the move can't happen.
     """
     amt = round(float(amount or 0.0), 2)
@@ -620,11 +628,12 @@ def transfer(user_id: str, from_id: int, to_id: int, amount: float) -> tuple[dic
                     "INSERT INTO wallet_ledger "
                     "(wallet_id, user_id, transaction_id, amount_delta, "
                     "entry_type, description, created_at) VALUES "
-                    "(:wid, :uid, NULL, :delta, :etype, :desc, :ts)"
+                    "(:wid, :uid, :txid, :delta, :etype, :desc, :ts)"
                 ),
                 {
                     "wid": wid,
                     "uid": user_id,
+                    "txid": int(transaction_id) if transaction_id else None,
                     "delta": delta,
                     "etype": etype,
                     "desc": desc,

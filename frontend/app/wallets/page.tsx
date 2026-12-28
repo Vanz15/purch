@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, X } from "lucide-react";
+import { Check, Pipette, X } from "lucide-react";
 import { api, WalletRow } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
@@ -65,6 +65,7 @@ export default function WalletsPage() {
     const c = cardColors(i, w.color);
     return { id: w.id, name: w.name, typeLabel: TYPE_LABEL[w.wallet_type] || w.wallet_type, balance: num(w.balance), note: w.note, color: c.color, ink: c.ink };
   });
+  const customColorSelected = !WALLET_PALETTE.some((hex) => hex.toLowerCase() === color.toLowerCase());
 
   const sections = [
     { key: "cash", title: "Cash & savings", types: ["Cash", "Bank", "Savings", "Other"] },
@@ -175,16 +176,16 @@ export default function WalletsPage() {
 
         {active.length > 0 && (
           <div className="mt-6">
-            <WalletCardStack cards={stackCards} selectedId={selected?.id ?? null} onSelect={setSelectedId} holder={auth.name && auth.name !== "there" ? auth.name : undefined} />
-            {selected && (
-              <div className="mt-1 flex items-center justify-between px-1">
-                <span className="truncate text-[13px] text-[#63636f]">
-                  Selected: {selected.name}
-                  {stackCards.length > 1 ? <span className="text-[#8a8a96]"> · slide cards up/down to switch</span> : null}
-                </span>
-                <button type="button" onClick={() => openEdit(selected)} className="text-[13px] font-semibold text-[#5b4bc4]">Edit account</button>
-              </div>
-            )}
+            <WalletCardStack
+              cards={stackCards}
+              selectedId={selected?.id ?? null}
+              onSelect={setSelectedId}
+              onOpen={(id) => {
+                const w = active.find((x) => x.id === id);
+                if (w) openEdit(w);
+              }}
+              holder={auth.name && auth.name !== "there" ? auth.name : undefined}
+            />
           </div>
         )}
 
@@ -304,18 +305,32 @@ export default function WalletsPage() {
                       </button>
                     );
                   })}
-                  <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#e4e4ea] bg-white px-3 text-[12.5px] font-medium text-[#2a2a35]">
+                  <label
+                    title="Custom color"
+                    className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border-2 transition-transform active:scale-95"
+                    style={{
+                      background: color,
+                      borderColor: customColorSelected ? "#181925" : "rgba(24,25,37,0.10)",
+                      boxShadow: customColorSelected ? "inset 0 0 0 2px #ffffff" : undefined,
+                    }}
+                  >
                     <input
                       type="color"
                       value={color}
                       aria-label="Custom card color"
                       onChange={(e) => setColor(e.target.value)}
-                      className="h-6 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      className="absolute inset-0 h-full w-full cursor-pointer rounded-full border-0 p-0 opacity-0"
                     />
-                    Custom
+                    <span className="pointer-events-none relative flex h-full w-full items-center justify-center" style={{ color: inkFor(color) }}>
+                      {customColorSelected ? (
+                        <Check size={14} strokeWidth={3} aria-hidden="true" />
+                      ) : (
+                        <Pipette size={14} strokeWidth={2.5} aria-hidden="true" />
+                      )}
+                    </span>
                   </label>
                 </div>
-                <span className="mt-1.5 block text-[12px] text-[#7a7a87]">Shown on this card in the stack above.</span>
+                <span className="mt-1.5 block text-[12px] text-[#7a7a87]">Pick a swatch or tap the last circle for any custom color.</span>
               </div>
               {formError && <div className="rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] text-[#b91c1c]">{formError}</div>}
               <div className="mt-1 flex flex-wrap gap-2.5">

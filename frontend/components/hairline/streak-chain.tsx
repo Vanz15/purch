@@ -6,7 +6,7 @@
 "use client";
 
 import * as React from "react";
-import { Snowflake } from "lucide-react";
+import { Flame, Snowflake } from "lucide-react";
 import { NumberRoll } from "./number-roll";
 import { TextMorph } from "./text-morph";
 import { createSpring, type Spring } from "./ui-interaction-motion";
@@ -328,28 +328,55 @@ export function StreakChain({
   const toNext = next ? next - streak : 0;
   const nextFill = next ? (streak - prevMilestone) / (next - prevMilestone) : 1;
   const ink = mix("var(--foreground)", 26, "var(--border)");
+  const tier =
+    streak >= 100 ? "Century" : streak >= 30 ? "On fire" : streak >= 14 ? "Heating up" : streak >= 7 ? "Week strong" : streak > 0 ? "Started" : "";
 
   return (
-    <div ref={rootRef} className={`w-full rounded-[22px] bg-background shadow-[0_0_0_1px_var(--border)] ${className}`} {...props}>
+    <div
+      ref={rootRef}
+      className={`relative w-full overflow-hidden rounded-[22px] bg-[linear-gradient(155deg,#ffffff_0%,#f5f1ff_56%,#fff5e6_100%)] shadow-[0_12px_32px_rgba(91,75,196,0.10),0_0_0_1px_var(--border)] ${className}`}
+      {...props}
+    >
+      <div aria-hidden="true" className="pointer-events-none absolute -right-10 -top-12 h-40 w-40 rounded-full bg-[#ffcf8a]/30 blur-2xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-16 -left-10 h-36 w-36 rounded-full bg-[#c7b8ff]/25 blur-2xl" />
       <div aria-hidden="true" data-natural-width className="grid h-0" style={{ gridTemplateColumns: "minmax(0, 400px)" }} />
-      <div className="p-4 sm:p-5">
+      <div className="relative p-4 sm:p-5">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-[12.5px] text-muted-foreground">{title}</p>
-            <p className="mt-1 flex items-baseline gap-1.5 text-foreground">
-              <span className="text-[40px] font-medium leading-none tracking-[-0.045em] tabular-nums">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`flex h-7 w-7 items-center justify-center rounded-full ${
+                  streak > 0 ? "bg-[#fff0d6] text-[#d97706] shadow-[0_0_0_1px_#ffe0ad]" : "bg-black/[0.045] text-muted-foreground"
+                }`}
+              >
+                <Flame
+                  aria-hidden="true"
+                  className={`h-4 w-4 ${streak > 0 && !done ? "animate-pulse" : ""}`}
+                  fill={streak > 0 ? "currentColor" : "none"}
+                  strokeWidth={2}
+                />
+              </span>
+              <p className="text-[12.5px] font-medium text-muted-foreground">{title}</p>
+              {tier && (
+                <span className="rounded-full bg-white/75 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-[#5b4bc4] ring-1 ring-[#e5ddff]">
+                  {tier}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 flex items-baseline gap-1.5 text-foreground">
+              <span className="text-[42px] font-semibold leading-none tracking-[-0.045em] tabular-nums">
                 <NumberRoll value={streak} duration={900} />
               </span>
               <span className="text-[14px] text-muted-foreground">{streak === 1 ? "day" : "days"}</span>
             </p>
           </div>
-          <div className="flex flex-col items-end gap-1 pt-0.5 text-[12px] text-muted-foreground tabular-nums">
+          <div className="flex flex-col items-end gap-1.5 pt-0.5 text-[12px] text-muted-foreground tabular-nums">
             {best !== undefined && (
-              <span>
-                Best <span className="font-medium text-foreground">{Math.max(best, streak)}</span>
+              <span className="rounded-full bg-white/75 px-2.5 py-1 ring-1 ring-[#e9e4ff]">
+                Best <span className="font-semibold text-foreground">{Math.max(best, streak)}</span>
               </span>
             )}
-            {freezes !== undefined && (
+            {freezes !== undefined && freezes > 0 && (
               <span className="inline-flex items-center gap-1" title="Streak freezes">
                 <Snowflake aria-hidden="true" className="size-3.5" style={{ color: "var(--chart-1, var(--primary))" }} />
                 <span className="font-medium text-foreground">{freezes}</span> {freezes === 1 ? "freeze" : "freezes"}
@@ -480,7 +507,7 @@ export function StreakChain({
 
         <div className="mt-3 flex items-center justify-between gap-3 text-[12px] tabular-nums">
           <span className={urgent ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
-            <TextMorph>{done ? "Saved for today" : leftText || "Today is still open"}</TextMorph>
+            <TextMorph>{done ? "Chain kept — see you tomorrow" : leftText || "Today is still open"}</TextMorph>
           </span>
           {next && (
             <span className="text-muted-foreground">

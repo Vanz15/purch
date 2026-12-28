@@ -290,6 +290,25 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         from app.services.advisor_context import build_user_snapshot
 
         context = build_user_snapshot(state["user_id"])
+        try:
+            from app.services import web_lookup
+
+            if web_lookup.needs_web(state["message"]):
+                web = web_lookup.search_web(state["message"])
+                if web:
+                    context += (
+                        "\n\nWEB RESULTS (fetched just now from the internet; snippets may be incomplete "
+                        "or outdated - use only what is relevant, say you checked online, and say clearly "
+                        "if it does not settle the question):\n" + web
+                    )
+                else:
+                    context += (
+                        "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
+                        "current/live facts, say plainly you could not check online right now and why you "
+                        "cannot confirm it; do not guess current prices, rates, or news."
+                    )
+        except Exception:
+            pass
     except Exception:
         context = ""
     try:

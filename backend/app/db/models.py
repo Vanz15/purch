@@ -144,7 +144,7 @@ def query_transactions(user_id: str, category: str = None, category_mode: str = 
         query = "SELECT item, amount, category, tx_timestamp FROM transactions WHERE user_id = :uid"
         params = {"uid": user_id}
         if supports_transaction_type(engine):
-            query += " AND transaction_type NOT IN ('received', 'borrowed')"
+            query += " AND transaction_type NOT IN ('received', 'borrowed', 'transfer')"
 
         if item_hint:
             query += " AND item LIKE :item_hint"
@@ -230,7 +230,7 @@ def get_month_spent(user_id: str, category: str) -> float:
 
     engine = _get_engine()
     type_filter = (
-        " AND transaction_type NOT IN ('received', 'borrowed')"
+        " AND transaction_type NOT IN ('received', 'borrowed', 'transfer')"
         if supports_transaction_type(engine)
         else ""
     )

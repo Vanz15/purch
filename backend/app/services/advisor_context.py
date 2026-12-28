@@ -15,7 +15,17 @@ from datetime import date
 
 logger = logging.getLogger("purch.advisor")
 
-MAX_SNAPSHOT_CHARS = 2200
+MAX_SNAPSHOT_CHARS = 3600
+
+_HIGH_RISK = {"crypto", "stocks"}
+_INVESTMENT_LABEL = {
+    "crypto": "crypto",
+    "stocks": "stocks / index funds",
+    "uitf": "UITFs / mutual funds",
+    "bonds": "bonds",
+    "time_deposit": "time deposits",
+    "real_estate": "real estate",
+}
 
 
 def _peso(value: object) -> str:
@@ -104,9 +114,119 @@ def _profile_lines(profile: dict) -> list[str]:
         checkins = profile.get("checkins") or []
         if isinstance(checkins, list) and checkins:
             out.append(f"CHECK-INS LOGGED: {len(checkins)} day(s).")
+
+        # Spending vs plan + this month's total spending, so the advisor can
+        # judge affordability without guessing. (Filled in below.)
+        total_dues = 0.0
+        for cm in profile.get("commitments") or []:
+            if isinstance(cm, dict):
+                total_dues += _float(cm.get("amount"))
+        raw_spend = (
+            _float(profile.get("essential_spending"))
+            + _float(profile.get("wants_spending"))
+            + _float(profile.get("giving_spending"))
+        )
+        plan_spend = raw_spend if raw_spend > 0 else sum(
+            _float(c.get("monthly_limit"))
+            for c in (profile.get("categories") or [])
+            if isinstance(c, dict)
+        )
+        if income > 0:
+            surplus = income - plan_spend - total_dues
+            out.append(
+                f"MONTHLY PLAN: spending plan {_peso(plan_spend)} + dues/commitments {_peso(total_dues)} "
+                f"of {_peso(income)} take-home = surplus {_peso(surplus)}."
+            )
+        else:
+            out.append(
+                "MONTHLY PLAN: take-home pay not set, so the plan surplus is unknown. "
+                "Ask for take-home pay before judging affordability precisely."
+            )
+
+        # The user's own money rules — mirror analyzeProfile() in the frontend
+        # (Plan page, "Your rules"). The advisor must apply them and flag
+        # requests that break them, not treat them as decoration.
+        rules = _money_rules(profile, income, total_dues)
+        accepted = "accepted" if profile.get("rules_accepted") else "not yet accepted"
+        out.append(
+            f"USER'S OWN MONEY RULES ({accepted}) — apply these, cite the relevant one by plain meaning, "
+            "and say plainly when a request breaks one: " + " ".join(f"({i + 1}) {r}" for i, r in enumerate(rules))
+        )
     except Exception as exc:  # pragma: no cover - defensive
         logger.exception(f"advisor profile snapshot failed: {exc}")
     return out
+
+
+def _float(value: object) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _money_rules(profile: dict, income: float, dues: float) -> list[str]:
+    """Same rules the Plan page shows and the user accepts."""
+    rules: list[str] = ["Pay yourself first: move savings on payday before spending."]
+    if dues > 0:
+        rules.append("No new consumer debt while balances remain. Pay every due on time.")
+    else:
+        rules.append("No new consumer debt or BNPL — save up for what you want.")
+    rules.append("The emergency fund is only for job loss, illness, or essential repair.")
+
+    investments = [str(v) for v in (profile.get("investments") or []) if v]
+    if not investments and profile.get("crypto_enabled"):
+        investments = ["crypto"]
+    risk_cap = _float(profile.get("risk_cap_pct"))
+    if risk_cap <= 0 and "crypto" in investments:
+        risk_cap = _float(profile.get("crypto_cap_pct"))
+    high_risk = [v for v in investments if v in _HIGH_RISK]
+    if high_risk and risk_cap > 0:
+        rules.append(
+            f"High-risk investments (crypto, single stocks) are capped at {risk_cap:g}% of total money "
+            "— from surplus only, never borrowed."
+        )
+    elif high_risk:
+        rules.append(
+            "High-risk investments only with money you will not need for 5+ years — start small and automatic."
+        )
+    elif investments:
+        labels = ", ".join(_INVESTMENT_LABEL.get(v, v) for v in investments)
+        rules.append(
+            f"Long-term investing: {labels}. Nothing needed within 5 years goes into stocks."
+        )
+    else:
+        rules.append(
+            "No investments yet — build the emergency fund first. Keep crypto and speculation out of your budget."
+        )
+
+    # Savings rate: same legacy fallback as the Plan page — spending = plan categories
+    # when discovery answers are blank.
+    raw_spend = (
+        _float(profile.get("essential_spending"))
+        + _float(profile.get("wants_spending"))
+        + _float(profile.get("giving_spending"))
+    )
+    if raw_spend <= 0:
+        raw_spend = sum(
+            _float(c.get("monthly_limit"))
+            for c in (profile.get("categories") or [])
+            if isinstance(c, dict)
+        )
+    surplus = income - raw_spend - dues
+    savings_rate = (surplus / income) if income > 0 else 0.0
+    if income > 0 and savings_rate < 0.2:
+        rules.append("Aim to lift your savings rate toward 20% — cut wants before essentials.")
+    else:
+        rules.append("At least half of every raise or bonus goes to your goals.")
+
+    reaction = str(profile.get("risk_reaction") or "")
+    if reaction in ("sell_all", "sell_some"):
+        rules.append(
+            "Start investing small and automatic; keep money you need within 5 years in cash."
+        )
+    elif reaction in ("hold", "not_invested"):
+        rules.append("Keep long-term money invested; ignore short-term swings.")
+    return rules
 
 
 def _wallet_lines(user_id: str) -> list[str]:

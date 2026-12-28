@@ -82,11 +82,14 @@ export function WalletCardStack({
   cards,
   selectedId,
   onSelect,
+  onOpen,
   holder,
 }: {
   cards: StackCard[];
   selectedId: number | null;
   onSelect: (id: number) => void;
+  /** Called when the front card is tapped (not dragged) — opens its editor. */
+  onOpen?: (id: number) => void;
   holder?: string;
 }) {
   const count = cards.length;
@@ -102,6 +105,7 @@ export function WalletCardStack({
   const lastSelected = useRef<number | null | undefined>(undefined);
   const lastCount = useRef(-1);
   const lastWheelAt = useRef(0);
+  const suppressClickRef = useRef(false);
 
   const goTo = useCallback(
     (index: number, focusButton = false) => {
@@ -156,6 +160,7 @@ export function WalletCardStack({
   function handlePointerDown(e: ReactPointerEvent<HTMLButtonElement>) {
     if (count < 2) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    suppressClickRef.current = false;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -186,6 +191,9 @@ export function WalletCardStack({
     const dt = Math.max(1, performance.now() - p.startT);
     const velocity = d / dt;
     const commit = Math.abs(d) >= SWIPE_DISTANCE || Math.abs(velocity) >= SWIPE_VELOCITY;
+    // A drag is never a tap: swallow the click the browser fires on release
+    // so sliding the deck doesn't open the edit sheet.
+    suppressClickRef.current = true;
     // Re-enable the transition first so the card eases to its new place
     // (front if snapped back, back of the deck if the swipe committed).
     setDragging(false);
@@ -198,6 +206,7 @@ export function WalletCardStack({
     if (!p || p.id !== e.pointerId) return;
     pointerRef.current = null;
     draggingRef.current = false;
+    suppressClickRef.current = false;
     setDragging(false);
     setDy(0);
   }
@@ -269,9 +278,17 @@ export function WalletCardStack({
               type="button"
               tabIndex={isActive ? 0 : -1}
               aria-current={isActive ? "true" : undefined}
-              aria-label={`${card.name}, ${card.typeLabel}, balance ${money(card.balance)}${isActive ? " (front card)" : ". Select to bring to the front."}`}
+              aria-label={`${card.name}, ${card.typeLabel}, balance ${money(card.balance)}${isActive ? ". Activate to edit this account." : ". Select to bring to the front."}`}
               onClick={() => {
-                if (!isActive) goTo(i);
+                if (suppressClickRef.current) {
+                  suppressClickRef.current = false;
+                  return;
+                }
+                if (!isActive) {
+                  goTo(i);
+                  return;
+                }
+                onOpen?.(card.id);
               }}
               onPointerDown={isActive ? handlePointerDown : undefined}
               onPointerMove={isActive ? handlePointerMove : undefined}
@@ -287,7 +304,7 @@ export function WalletCardStack({
                 boxShadow: isActive
                   ? "0 18px 38px rgba(12, 12, 24, 0.26), 0 1px 0 rgba(255,255,255,0.14) inset"
                   : "0 6px 16px rgba(12, 12, 24, 0.10)",
-                cursor: isActive ? (multi ? "grab" : "default") : "pointer",
+                cursor: "pointer",
               }}
             >
               <div className="flex items-start justify-between gap-3">
@@ -300,7 +317,7 @@ export function WalletCardStack({
                 </span>
               </div>
               <div className="mt-1.5 truncate text-[12px] opacity-70">
-                {card.note || (isActive && multi ? "Slide up or down to switch" : "Balance today")}
+                {card.note || (isActive ? (multi ? "Tap to edit · slide to switch" : "Tap to edit") : "Balance today")}
               </div>
               <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
                 <span className="text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums">

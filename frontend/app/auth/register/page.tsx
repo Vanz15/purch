@@ -20,8 +20,10 @@ export default function RegisterPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [referral, setReferral] = useState("");
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const TERMS_ERROR = "Please read and agree to the Terms & Conditions and Privacy Policy to continue.";
 
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
@@ -42,6 +44,12 @@ export default function RegisterPage() {
     // Username not empty
     if (!username.trim()) {
       setError("Username is required.");
+      return;
+    }
+
+    // Terms & Privacy acceptance is required to create an account.
+    if (!agreed) {
+      setError(TERMS_ERROR);
       return;
     }
 
@@ -72,6 +80,9 @@ export default function RegisterPage() {
             full_name: username.trim(),
             username: username.trim(),
             referral: referral || null,
+            terms_accepted: true,
+            terms_version: "2026-12-29",
+            terms_accepted_at: new Date().toISOString(),
           },
         },
       });
@@ -101,7 +112,18 @@ export default function RegisterPage() {
   }
 
   async function handleGoogleRegister() {
+    setError("");
+    if (!agreed) {
+      setError(TERMS_ERROR);
+      return;
+    }
     const supabase = createClient();
+    // Kept locally as a soft-launch record of acceptance before the OAuth redirect.
+    try {
+      localStorage.setItem("purch:terms", JSON.stringify({ version: "2026-12-29", acceptedAt: new Date().toISOString() }));
+    } catch {
+      /* storage may be unavailable */
+    }
     await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/auth/callback` },
@@ -294,10 +316,46 @@ export default function RegisterPage() {
               </select>
             </div>
 
+            <div className="mt-1 flex items-start gap-2.5">
+              <input
+                id="agree-terms"
+                type="checkbox"
+                checked={agreed}
+                onChange={(e) => {
+                  setAgreed(e.target.checked);
+                  if (e.target.checked) setError("");
+                }}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-[#d4d4dc] accent-[#7c6edc]"
+              />
+              <div style={{ fontSize: 12.5, lineHeight: 1.55, color: "#666" }}>
+                <label htmlFor="agree-terms" className="cursor-pointer">
+                  I have read and agree to the{" "}
+                </label>
+                <Link
+                  href="/legal/terms#terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "#5b4bc4", fontWeight: 600, textDecoration: "underline" }}
+                >
+                  Terms &amp; Conditions
+                </Link>{" "}
+                and consent to the processing of my personal data under the{" "}
+                <Link
+                  href="/legal/terms#privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: "#5b4bc4", fontWeight: 600, textDecoration: "underline" }}
+                >
+                  Privacy Policy
+                </Link>
+                .
+              </div>
+            </div>
+
             <button
               type="submit"
               disabled={loading}
-              className="w-full flex items-center justify-center gap-2 mt-2 rounded-full py-2.5 text-sm font-semibold transition-opacity"
+              className="w-full flex items-center justify-center gap-2 mt-1 rounded-full py-2.5 text-sm font-semibold transition-opacity"
               style={{
                 background: "#7C6EDC",
                 color: "#fff",

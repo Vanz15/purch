@@ -40,8 +40,29 @@ USE_POSTGRES: bool = bool(_PG_URL_RAW)
 
 _engine: Engine | None = None
 INFLOW_TYPES = ("received", "borrowed")
-VALID_TRANSACTION_TYPES = ("purchase", "given", "received", "lent", "borrowed")
+VALID_TRANSACTION_TYPES = ("purchase", "given", "received", "lent", "borrowed", "transfer")
 _type_column_cache: dict[int, bool] = {}
+_wallet_column_cache: dict[int, bool] = {}
+
+
+def supports_wallet_column(engine: Engine | None = None) -> bool:
+    """True when `transactions.wallet` exists (after migration)."""
+    try:
+        engine = engine or get_engine()
+    except Exception:
+        return False
+    key = id(engine)
+    if key in _wallet_column_cache:
+        return _wallet_column_cache[key]
+    try:
+        from sqlalchemy import inspect
+
+        columns = {str(c.get("name")) for c in inspect(engine).get_columns("transactions")}
+        ok = "wallet" in columns
+    except Exception:
+        ok = False
+    _wallet_column_cache[key] = ok
+    return ok
 
 
 def _normalize_transaction_type(value: object) -> str:
@@ -213,6 +234,12 @@ def pg_insert_transaction(
         columns.append("transaction_type")
         values.append(":transaction_type")
         params["transaction_type"] = tx_type
+    # The wallet column was added by the same migration as transaction_type;
+    # without it a manual Log entry updated the balance but showed no account.
+    if wallet and supports_wallet_column(engine):
+        columns.append("wallet")
+        values.append(":wallet")
+        params["wallet"] = str(wallet)
     if tx_date:
         columns.append("tx_timestamp")
         values.append("(:ts)::timestamp")
@@ -289,7 +316,7 @@ def pg_query_transactions(
     where = ["user_id = :uid"]
     params: dict[str, object] = {"uid": user_id}
     if supports_transaction_type(get_engine()):
-        where.append("transaction_type NOT IN ('received', 'borrowed')")
+        where.append("transaction_type NOT IN ('received', 'borrowed', 'transfer')")
 
     if item_hint:
         where.append("item ILIKE :hint")
@@ -384,7 +411,7 @@ def pg_get_month_spent(user_id: str, category: str) -> float:
     start_of_month = today_in_timezone("").replace(day=1).isoformat()
     engine = get_engine()
     type_filter = (
-        " AND transaction_type NOT IN ('received', 'borrowed')"
+        " AND transaction_type NOT IN ('received', 'borrowed', 'transfer')"
         if supports_transaction_type(engine)
         else ""
     )
@@ -536,7 +563,7 @@ def pg_get_all_budgets_and_spending(
     start_of_month = date.today().replace(day=1).isoformat()
     engine = get_engine()
     type_filter = (
-        " AND transaction_type NOT IN ('received', 'borrowed')"
+        " AND transaction_type NOT IN ('received', 'borrowed', 'transfer')"
         if supports_transaction_type(engine)
         else ""
     )

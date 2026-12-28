@@ -32,6 +32,7 @@ export default function PlanPage() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [newCategory, setNewCategory] = useState("");
+  const [spentByCat, setSpentByCat] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!auth.ready) return;
@@ -42,6 +43,13 @@ export default function PlanPage() {
       setProfile(normalizeProfile(res.profile));
     }).catch((e: any) => { if (alive) setError(e?.message || "Could not load your plan."); })
       .finally(() => { if (alive) setLoading(false); });
+    // This month's actual spending per category (for the progress bars).
+    api.analytics.get(0, 0).then((a: any) => {
+      if (!alive) return;
+      const map: Record<string, number> = {};
+      for (const c of a?.categories || []) map[String(c.category)] = Number(c.total) || 0;
+      setSpentByCat(map);
+    }).catch(() => {});
     return () => { alive = false; };
   }, [auth.ready, router]);
 
@@ -258,17 +266,44 @@ export default function PlanPage() {
               {peso(plan)} categories{dues > 0 ? ` + ${peso(dues)} dues` : ""}{profile.monthly_income > 0 ? ` of ${peso(profile.monthly_income)}` : ""}
             </span>
           </div>
+          <p className="m-0 mb-2 text-[12.5px] leading-relaxed text-[color:var(--purch-taupe)]">
+            Set a monthly limit per category. Purch tracks this month&apos;s spending against it and warns you in chat and on Home when you reach 80%.
+          </p>
           <div className="m-card px-2">
-            {profile.categories.map((c, i) => (
-              <div key={`${c.name}-${i}`} className="flex items-center gap-2 border-b border-black/5 px-2 py-3 last:border-0">
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{c.name}</span>
-                <select className="rounded-lg border border-[#e4e4e8] bg-white px-1.5 py-2 text-[12px]" value={c.kind} onChange={(e) => setCategory(i, { kind: e.target.value as CategoryKind })} aria-label={`${c.name} kind`}>
-                  {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-                </select>
-                <input className="w-[84px] rounded-lg border border-[#e4e4e8] bg-white px-2 py-2 text-right text-[13px]" type="number" inputMode="decimal" min={0} step="any" value={c.monthly_limit === 0 ? "" : c.monthly_limit} placeholder="0" onChange={(e) => setCategory(i, { monthly_limit: num(e.target.value) })} aria-label={`${c.name} limit`} />
-                <button type="button" className="px-1 text-[16px] leading-none text-[color:var(--purch-taupe)]" aria-label={`Remove ${c.name}`} onClick={() => patch({ categories: profile.categories.filter((_, idx) => idx !== i) })}>×</button>
-              </div>
-            ))}
+            {profile.categories.map((c, i) => {
+              const limit = num(c.monthly_limit);
+              const spent = num(spentByCat[c.name] ?? spentByCat[Object.keys(spentByCat).find((k) => k.toLowerCase() === c.name.toLowerCase()) || ""] ?? 0);
+              const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
+              const left = limit - spent;
+              const barColor = limit <= 0 ? "#c7c7d1" : pct >= 100 ? "#dc2626" : pct >= 80 ? "#d97706" : "#7c6edc";
+              return (
+                <div key={`${c.name}-${i}`} className="border-b border-black/5 px-2 py-3 last:border-0">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{c.name}</span>
+                    <select className="rounded-lg border border-[#e4e4e8] bg-white px-1.5 py-2 text-[12px]" value={c.kind} onChange={(e) => setCategory(i, { kind: e.target.value as CategoryKind })} aria-label={`${c.name} kind`}>
+                      {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                    </select>
+                    <input className="w-[84px] rounded-lg border border-[#e4e4e8] bg-white px-2 py-2 text-right text-[13px]" type="number" inputMode="decimal" min={0} step="any" value={c.monthly_limit === 0 ? "" : c.monthly_limit} placeholder="0" onChange={(e) => setCategory(i, { monthly_limit: num(e.target.value) })} aria-label={`${c.name} limit`} />
+                    <button type="button" className="px-1 text-[16px] leading-none text-[color:var(--purch-taupe)]" aria-label={`Remove ${c.name}`} onClick={() => patch({ categories: profile.categories.filter((_, idx) => idx !== i) })}>×</button>
+                  </div>
+                  {limit > 0 ? (
+                    <div className="mt-2">
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-[#ecebf3]">
+                        <div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${Math.min(100, pct)}%`, background: barColor }} />
+                      </div>
+                      <div className="mt-1 flex items-baseline justify-between text-[12px] tabular-nums">
+                        <span className="text-[color:var(--purch-taupe)]">Spent {peso(spent, 2)} of {peso(limit)}</span>
+                        <span className="font-medium" style={{ color: left < 0 ? "#b91c1c" : left / limit <= 0.2 ? "#b45309" : "#5f5f6e" }}>
+                          {left >= 0 ? `${peso(left, 2)} left` : `${peso(-left, 2)} over`}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-[12px] text-[color:var(--purch-taupe)]">No limit set · spent {peso(spent, 2)} this month</div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="mt-2 flex gap-2">
             <input className="m-input" placeholder="New category name" value={newCategory} maxLength={40} onChange={(e) => setNewCategory(e.target.value)} enterKeyHint="done" />

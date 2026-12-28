@@ -5,9 +5,9 @@ import { LaunchScreen } from "@/components/LaunchScreen";
 import { ServerWakeOverlay } from "@/components/ServerWakeOverlay";
 
 export const metadata: Metadata = {
-  title: "Purch — Budget tracking, reimagined",
+  title: "Purch — Personal finance, chat-first",
   description:
-    "Log expenses the way you text — casually. Purch extracts the item, amount, and category, and reacts in the tone you pick.",
+    "Chat-first personal finance for Filipino money habits. Log expenses, manage wallets, set category limits, keep a daily streak, and get honest advice from your Personal Assistant.",
   applicationName: "Purch",
   icons: {
     icon: [

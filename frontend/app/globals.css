@@ -363,6 +363,8 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
 
 /* ---- Mobile-first pages (Home, Onboarding, Log, Plan) ---- */
 .m-page { max-width: 460px; margin: 0 auto; }
+.home-slides { scrollbar-width: none; -ms-overflow-style: none; -webkit-overflow-scrolling: touch; }
+.home-slides::-webkit-scrollbar { display: none; }
 .chat-shell {
   height: calc(100dvh - 204px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
 }
