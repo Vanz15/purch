@@ -145,3 +145,8 @@
 - /api/chat logs "chat handled in X.XXs (mood=…, error=…)" (no user content) for latency checks in Render logs.
 - Optional speed knob: set LLM_MODEL=deepseek-v4.1-flash-fast in Render env (listed among OpenCode Go models) to use the fast variant; default stays deepseek-v4.1-flash.
 - Tests: tests/test_fast_path.py (routing matrix, wallet fast path, graph skips decompose). 74 passed, 25 skipped. FastAPI version 012.
+
+## 2026-12-29 — 019 Log grouped by day; fast model active
+
+- Log page groups transactions by local day (newest day first, newest entry first per day) with headers: Today / Yesterday / weekday + date (year added when different), plus each day's total and entry count. Rows inside a day show time only (e.g. 9:05 PM).
+- Verified live backend /health: version 012, llm=opencode, model=deepseek-v4.1-flash-fast (LLM_MODEL set in Render).

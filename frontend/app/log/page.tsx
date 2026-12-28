@@ -12,11 +12,33 @@ import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizePr
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
 
-/** "2026-12-28 21:05" → "Dec 28, 9:05 PM" */
-function fmtWhen(ts: string): string {
+/** "2026-12-28 21:05" → "9:05 PM" (the day is shown as the section header) */
+function fmtTime(ts: string): string {
   const d = new Date(String(ts).replace(" ", "T"));
   if (Number.isNaN(d.getTime())) return String(ts);
-  return d.toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return d.toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" });
+}
+
+function dayKey(ts: string): string {
+  return String(ts || "").slice(0, 10) || "unknown";
+}
+
+function dayLabel(key: string): string {
+  if (key === "unknown") return "Earlier";
+  const today = new Date();
+  if (key === localISODate(today)) return "Today";
+  const y = new Date(today);
+  y.setDate(y.getDate() - 1);
+  if (key === localISODate(y)) return "Yesterday";
+  const d = new Date(key + "T00:00:00");
+  if (Number.isNaN(d.getTime())) return key;
+  const sameYear = d.getFullYear() === today.getFullYear();
+  return d.toLocaleDateString("en-PH", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+  });
 }
 
 export default function LogPage() {
@@ -40,6 +62,29 @@ export default function LogPage() {
   const [formError, setFormError] = useState("");
 
   const cats = useMemo<Category[]>(() => (profile?.categories?.length ? profile.categories : [FALLBACK_CAT]), [profile]);
+
+  // Group the log by day (newest day first, newest entry first inside each day).
+  const dayGroups = useMemo(() => {
+    const map = new Map<string, TransactionRow[]>();
+    for (const tx of txs) {
+      const k = dayKey(tx.tx_timestamp);
+      const rows = map.get(k);
+      if (rows) rows.push(tx);
+      else map.set(k, [tx]);
+    }
+    return Array.from(map.entries())
+      .map(([key, rows]) => ({
+        key,
+        label: dayLabel(key),
+        total: rows.reduce((sum, r) => sum + num(r.amount), 0),
+        rows: [...rows].sort((a, b) => String(b.tx_timestamp).localeCompare(String(a.tx_timestamp))),
+      }))
+      .sort((a, b) => {
+        if (a.key === "unknown") return 1;
+        if (b.key === "unknown") return -1;
+        return b.key.localeCompare(a.key);
+      });
+  }, [txs]);
 
   const refresh = useCallback(async () => {
     const [t, w] = await Promise.all([api.transactions.list({ limit: 200 }), api.wallets.list(false)]);
@@ -195,15 +240,27 @@ export default function LogPage() {
             No expenses yet. Tap <span className="font-semibold text-[color:var(--purch-ink)]">+ Add</span> or the + button in the dock, or type “coffee 150 gcash” in Chat.
           </div>
         ) : (
-          <div className="m-card mt-6 px-2">
-            {txs.map((tx) => (
-              <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
-                  <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{tx.category}{tx.wallet ? ` · ${tx.wallet}` : ""} · {fmtWhen(tx.tx_timestamp)}</span>
-                </span>
-                <span className="text-[14px] font-semibold tabular-nums">{peso(tx.amount, 2)}</span>
-              </button>
+          <div className="mt-6 flex flex-col gap-5">
+            {dayGroups.map((g) => (
+              <section key={g.key}>
+                <div className="mb-2 flex items-baseline justify-between gap-2 px-1">
+                  <h2 className="m-0 text-[14px] font-semibold tracking-[-0.01em] text-[color:var(--purch-ink)]">{g.label}</h2>
+                  <span className="whitespace-nowrap text-[12px] tabular-nums text-[color:var(--purch-taupe)]">
+                    {peso(g.total, 2)} · {g.rows.length} {g.rows.length === 1 ? "entry" : "entries"}
+                  </span>
+                </div>
+                <div className="m-card px-2">
+                  {g.rows.map((tx) => (
+                    <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
+                        <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{tx.category}{tx.wallet ? ` · ${tx.wallet}` : ""} · {fmtTime(tx.tx_timestamp)}</span>
+                      </span>
+                      <span className="text-[14px] font-semibold tabular-nums">{peso(tx.amount, 2)}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
             ))}
           </div>
         )}
