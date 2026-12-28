@@ -63,8 +63,8 @@ async function retryFetch<T>(
       return await authedFetch(path, init);
     } catch (e: any) {
       lastErr = e;
-      // 401 / 403 should not be retried
-      if (e.message?.includes("401") || e.message?.includes("403")) {
+      // 4xx answers won't change on retry (auth, rate limit, validation).
+      if (e?.message === "AUTH_REQUIRED" || /failed: (400|401|403|409|422|429)\b/.test(String(e?.message || ""))) {
         throw e;
       }
       if (i < attempts - 1) {
@@ -104,6 +104,21 @@ export interface ChatMessage {
   transaction?: { transaction_id: number; amount: number; item: string };
 }
 
+export interface ChatUsage {
+  used_5h: number;
+  limit_5h: number;
+  remaining_5h: number;
+  /** Epoch seconds when the oldest ask in the 5-hour window frees a slot. */
+  reset_5h: number | null;
+  used_day: number;
+  limit_day: number;
+  remaining_day: number;
+  /** Epoch seconds when the oldest ask in the 24-hour window frees a slot. */
+  reset_day: number | null;
+  blocked: boolean;
+  blocked_by?: string;
+}
+
 export interface ChatResponse {
   response?: string;
   message?: string;
@@ -121,6 +136,7 @@ export interface ChatResponse {
   alert?: any;
   history?: Array<{ role: string; content: string }>;
   client_request_id?: string;
+  usage?: ChatUsage | null;
 }
 
 export interface AnalyticsResponse {
@@ -204,6 +220,7 @@ export const api = {
         body: JSON.stringify(body),
       }),
     promptChips: () => retryFetch<any>("/api/chat/prompt-chips"),
+    usage: () => retryFetch<ChatUsage>("/api/chat/usage"),
   },
   wallets: {
     list: (includeArchived = false) =>

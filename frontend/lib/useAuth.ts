@@ -9,9 +9,10 @@ export interface AuthState {
   userId: string;
   email: string;
   name: string;
+  avatarUrl: string;
 }
 
-const EMPTY: AuthState = { ready: false, userId: "", email: "", name: "" };
+const EMPTY: AuthState = { ready: false, userId: "", email: "", name: "", avatarUrl: "" };
 // Survives client-side navigation so returning users skip the loading gate.
 let cachedAuth: AuthState | null = null;
 
@@ -38,7 +39,11 @@ export function useAuthGuard(): AuthState {
         (user.user_metadata?.name as string | undefined) ||
         (user.email || "").split("@")[0] ||
         "there";
-      const next = { ready: true, userId: user.id, email: user.email || "", name };
+      const avatarUrl =
+        (user.user_metadata?.avatar_url as string | undefined) ||
+        (user.user_metadata?.picture as string | undefined) ||
+        "";
+      const next = { ready: true, userId: user.id, email: user.email || "", name, avatarUrl };
       cachedAuth = next;
       setState(next);
     });

@@ -7,6 +7,7 @@ import { api } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
+import { PageSkeleton } from "@/components/PageSkeleton";
 import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-balancer";
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
@@ -137,7 +138,7 @@ export default function PlanPage() {
   if (!auth.ready || loading) {
     return (
       <PageShell active="/plan">
-        <div className="m-page pt-24 text-center text-sm text-[color:var(--purch-taupe)]">Loading…</div>
+        <PageSkeleton />
       </PageShell>
     );
   }

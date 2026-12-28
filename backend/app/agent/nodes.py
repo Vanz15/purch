@@ -22,9 +22,9 @@ def log_transaction_node(state: AgentState) -> AgentState:
     if extracted is None:
         state["is_purchase"] = False
         state["response"] = (
-            "I didn't catch a transaction in that — try something like "
-            "'fries 100 php' or 'gave my mother allowance worth 200 pesos' "
-            "and I'll log it for you."
+            "Sorry, I couldn't find a transaction in that. Try something like "
+            "“fries 100 php” or “gave mom 200 pesos” — or ask me to check a "
+            "budget, move money between your wallets, or empty a wallet."
         )
         return state
 
@@ -280,9 +280,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         )
     except Exception:
         state["response"] = (
-            "I didn't catch a transaction in that — try something like "
-            "'fries 100 php' and I'll log it for you. I can also track "
-            "borrowed/lent money, set budgets, and answer spending questions."
+            "Sorry, I didn't quite get that. Try “coffee 150 gcash” or "
+            "“fries 100 php” to log a purchase — or ask me to set a budget, "
+            "check your wallets, move money between them, or empty one."
         )
     return state
 

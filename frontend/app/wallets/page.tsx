@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { api, WalletRow } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
+import { PageSkeleton } from "@/components/PageSkeleton";
 import { num, peso } from "@/lib/profile";
 import { WalletCardStack, cardColors, type StackCard } from "@/components/WalletCardStack";
 
@@ -149,14 +150,14 @@ export default function WalletsPage() {
 
   if (!auth.ready || loading) {
     return (
-      <PageShell>
-        <div className="m-page pt-24 text-center text-[13px] text-[#63636f]">Loading…</div>
+      <PageShell active="/wallets">
+        <PageSkeleton />
       </PageShell>
     );
   }
 
   return (
-    <PageShell>
+    <PageShell active="/wallets">
       <div className="m-page">
         <div className="flex items-end justify-between pt-1">
           <div>

@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { api, TransactionRow, WalletRow } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
+import { PageSkeleton } from "@/components/PageSkeleton";
 import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizeProfile, num, peso } from "@/lib/profile";
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
@@ -160,7 +161,7 @@ export default function LogPage() {
   if (!auth.ready || loading) {
     return (
       <PageShell active="/log">
-        <div className="m-page pt-24 text-center text-sm text-[color:var(--purch-taupe)]">Loading…</div>
+        <PageSkeleton />
       </PageShell>
     );
   }

@@ -45,6 +45,111 @@ _WALLET_REF_TOOL = {
     },
 }
 
+_WALLET_ACTION_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "extract_wallet_action",
+        "description": (
+            "Extract a request to MANAGE one of the user's wallets: create, "
+            "rename, set a balance, empty, add/take an amount, or transfer "
+            "between two wallets."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "is_wallet_action": {
+                    "type": "boolean",
+                    "description": (
+                        "True only when the user asks to change a wallet "
+                        "(create, rename, set, empty, add, take, transfer). "
+                        "False for logging purchases, budgets, balance "
+                        "questions, or anything else."
+                    ),
+                },
+                "action": {
+                    "type": "string",
+                    "enum": ["create", "rename", "set_balance", "empty", "adjust", "transfer", "none"],
+                },
+                "wallet_hint": {
+                    "type": "string",
+                    "description": (
+                        "Existing wallet nickname or type the request acts on "
+                        "(source wallet for transfers). Empty for create."
+                    ),
+                },
+                "to_wallet_hint": {
+                    "type": "string",
+                    "description": "Destination wallet nickname/type for transfers. Empty otherwise.",
+                },
+                "new_name": {
+                    "type": "string",
+                    "description": "Nickname for a new wallet (create) or the new name (rename). Empty otherwise.",
+                },
+                "amount": {
+                    "type": "number",
+                    "description": "Peso amount involved. 0 if not stated.",
+                },
+                "amount_stated": {
+                    "type": "boolean",
+                    "description": "True when the user actually said an amount (even 0).",
+                },
+                "adjust_direction": {
+                    "type": "string",
+                    "enum": ["add", "subtract", "none"],
+                    "description": "For adjust: add money to the wallet or take money out.",
+                },
+                "wallet_type": {
+                    "type": "string",
+                    "enum": ["Cash", "Bank", "Savings", "Debt", "Loan", "Lent", "Other", "none"],
+                    "description": "Wallet type for create when obvious; otherwise none.",
+                },
+            },
+            "required": [
+                "is_wallet_action",
+                "action",
+                "wallet_hint",
+                "to_wallet_hint",
+                "new_name",
+                "amount",
+                "amount_stated",
+                "adjust_direction",
+                "wallet_type",
+            ],
+        },
+    },
+}
+
+_WALLET_ACTION_PROMPT = (
+    "You read a short message to a budget tracker and decide whether the user "
+    "is asking to manage one of their wallets. The user's current wallets are "
+    "listed below as '- Name (Type): ₱balance'. Use those EXACT names in "
+    "wallet_hint / to_wallet_hint when the message refers to one of them. "
+    "Examples of wallet management: 'create a wallet called BDO with 5000' → "
+    "create; 'rename gcash to GCash' → rename; 'set gcash balance to 2500' → "
+    "set_balance; 'empty my cash wallet' → empty; 'add 500 to savings' → "
+    "adjust/add; 'take 200 out of cash' → adjust/subtract; 'transfer 500 from "
+    "gcash to bdo' → transfer. Balance QUESTIONS ('how much is in gcash?') are "
+    "NOT wallet actions — return is_wallet_action false. Logging a purchase "
+    "('coffee 150 gcash'), setting a category budget ('set food budget to "
+    "3000'), borrowing/lending to people, and edits to past transactions are "
+    "NOT wallet actions either. For transfer, wallet_hint is the source and "
+    "to_wallet_hint is the destination. Never invent a wallet name or amount. "
+    "Always call the tool."
+)
+
+
+def _wallet_lines(wallets: list[dict] | None) -> str:
+    lines = []
+    for w in wallets or []:
+        name = str(w.get("name") or "").strip()
+        if not name:
+            continue
+        lines.append(
+            f"- {name} ({w.get('wallet_type') or 'Other'}): ₱{float(w.get('balance') or 0):,.2f}"
+        )
+    return "\n".join(lines) or "(no wallets yet)"
+
+
 _WALLET_QUERY_TOOL = {
     "type": "function",
     "function": {
@@ -231,6 +336,60 @@ def extract_debt_details(message: str) -> dict[str, str | bool | float]:
         }
     except Exception as e:
         logging.exception(f"debt detail extraction failed: {e}")
+        return fallback
+
+
+def extract_wallet_action(message: str, wallets: list[dict] | None = None) -> dict:
+    """LLM fallback for wallet management requests the local parser missed."""
+    fallback: dict = {
+        "is_wallet_action": False,
+        "action": "none",
+        "wallet_hint": "",
+        "to_wallet_hint": "",
+        "new_name": "",
+        "amount": 0.0,
+        "amount_stated": False,
+        "adjust_direction": "none",
+        "wallet_type": "none",
+    }
+    try:
+        client = get_client()
+        response = client.chat.completions.create(
+            model=THINKING_MODEL,
+            messages=[
+                {
+                    "role": "system",
+                    "content": _WALLET_ACTION_PROMPT + "\n\nUser's wallets:\n" + _wallet_lines(wallets),
+                },
+                {"role": "user", "content": message},
+            ],
+            tools=[_WALLET_ACTION_TOOL],
+            tool_choice={
+                "type": "function",
+                "function": {"name": "extract_wallet_action"},
+            },
+        )
+        tool_calls = response.choices[0].message.tool_calls
+        if not tool_calls:
+            return fallback
+        args = json.loads(tool_calls[0].function.arguments)
+        try:
+            amount = float(args.get("amount") or 0)
+        except (TypeError, ValueError):
+            amount = 0.0
+        return {
+            "is_wallet_action": bool(args.get("is_wallet_action")),
+            "action": str(args.get("action") or "none"),
+            "wallet_hint": str(args.get("wallet_hint") or "").strip(),
+            "to_wallet_hint": str(args.get("to_wallet_hint") or "").strip(),
+            "new_name": str(args.get("new_name") or "").strip(),
+            "amount": round(max(amount, 0.0), 2),
+            "amount_stated": bool(args.get("amount_stated")),
+            "adjust_direction": str(args.get("adjust_direction") or "none"),
+            "wallet_type": str(args.get("wallet_type") or "none"),
+        }
+    except Exception as e:
+        logging.exception(f"wallet action extraction failed: {e}")
         return fallback
 
 

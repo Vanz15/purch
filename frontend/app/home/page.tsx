@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { UserRound } from "lucide-react";
 import { api, AnalyticsResponse } from "@/lib/api";
+import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
@@ -135,6 +135,15 @@ export default function HomePage() {
     setProfile(next);
   }
 
+  // First logged expense of the day automatically keeps the streak alive.
+  useEffect(() => {
+    if (!profile || !analytics) return;
+    if (profile.checkins.includes(todayStr)) return;
+    const hasTxToday = (analytics.recent || []).some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === todayStr);
+    if (hasTxToday) completeToday().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, analytics, todayStr]);
+
   const view = useMemo(() => {
     if (!profile) return null;
     const a = analyzeProfile(profile);
@@ -156,7 +165,7 @@ export default function HomePage() {
   if (!auth.ready || loading) {
     return (
       <PageShell active="/home">
-        <div className="m-page pt-24 text-center text-[13px] text-[#63636f]">Loading…</div>
+        <PageSkeleton variant="home" />
       </PageShell>
     );
   }
@@ -181,6 +190,7 @@ export default function HomePage() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const dateLine = new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" });
+  const initial = (profile.display_name || auth.name || "U").trim().charAt(0).toUpperCase() || "U";
   const ef = view.a;
   const duesAll = (profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0);
 
@@ -188,8 +198,13 @@ export default function HomePage() {
     <PageShell active="/home">
       <div className="m-page">
         <header className="flex items-center justify-between">
-          <Link href="/plan" aria-label="Plan and settings" className="flex h-11 w-11 items-center justify-center rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[#2a2a35]" style={{ textDecoration: "none" }}>
-            <UserRound size={21} strokeWidth={1.9} />
+          <Link href="/plan" aria-label="Profile and settings" className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[16px] font-semibold text-[#2a2a35]" style={{ textDecoration: "none" }}>
+            {auth.avatarUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={auth.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+            ) : (
+              <span className="leading-none">{initial}</span>
+            )}
           </Link>
           <span className="text-[13px] font-medium text-[#63636f]">{dateLine}</span>
         </header>
@@ -200,6 +215,22 @@ export default function HomePage() {
           </h1>
           <p className="m-0 mt-1.5 text-[15px] leading-relaxed text-[#63636f]">Here is where your money stands today.</p>
         </div>
+
+        {/* Daily check-in: Hairline StreakChain — above Left to spend */}
+        <section className="mt-6">
+          <StreakChain
+            history={streakHistory}
+            today={checkins.includes(todayStr)}
+            deadline={new Date(new Date().setHours(23, 59, 59, 999))}
+            freezes={0}
+            best={bestStreak(checkins)}
+            date={todayStr}
+            title="Daily money check-in"
+            actionLabel="Check in today"
+            colors={["#5b4bc4", "#a78bfa"]}
+            onCompleteToday={completeToday}
+          />
+        </section>
 
         {/* One number that matters */}
         <section className="mt-6 rounded-[26px] bg-[#15151f] p-5 text-white">
@@ -316,22 +347,6 @@ export default function HomePage() {
               </div>
             )}
           </div>
-        </section>
-
-        {/* Daily check-in: Hairline StreakChain */}
-        <section className="mt-8">
-          <StreakChain
-            history={streakHistory}
-            today={checkins.includes(todayStr)}
-            deadline={new Date(new Date().setHours(23, 59, 59, 999))}
-            freezes={0}
-            best={bestStreak(checkins)}
-            date={todayStr}
-            title="Daily money check-in"
-            actionLabel="Check in today"
-            colors={["#5b4bc4", "#a78bfa"]}
-            onCompleteToday={completeToday}
-          />
         </section>
 
         {/* Recent */}

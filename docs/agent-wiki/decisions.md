@@ -38,3 +38,15 @@
 - Accounts (`/wallets`) redesigned: net worth strip, grouped hairline lists, add/edit/archive/restore/delete sheet, and original `WalletCardStack` fan-out cards (inspired by prav.in Wallet Stack; no paid code/licence used).
 - Home: SpendingRing now shows legend + category label for single-category months; profile icon is a UserRound glyph; StreakChain colors are purple (#5b4bc4 → #a78bfa).
 - Log: each row shows date + time; header shows "Last updated <time>".
+
+## 2026-12-28 — 006 Chat branches, wallet actions, AI ask limits
+
+- Chat page is now one container (thread + wallet picker + Hairline `Textarea` composer): removed the "Try ..." footer hint; loading uses Hairline `Skeleton` via `PageSkeleton`. Thread persists per tab in `sessionStorage` (`purch:chat:v3`) as turns with branches.
+- Edit-and-resend uses Hairline `MessageEdit`: editing a sent message adds a branch (`1 / 2` pager), keeps earlier versions/answers, drops later turns. Wallet-pick answers + pending state live on each branch's answer, so stepping branches restores them. Resends/branches clear the client read cache.
+- Tone selector now uses backend-valid tones (nonchalant/bestie/sarcastic/coach/rich tita/kapampangan); the old "neutral" value failed validation.
+- Backend chat gains wallet management (`wallet_actions.py` local parser + `wallet_llm.extract_wallet_action` fallback): create wallet, rename, set balance, empty wallet, add/take an amount, transfer between wallets (atomic `wallet_backend.transfer` with `transfer_out`/`transfer_in` ledger rows). Success replies include new balances; success invalidates the analytics cache. "send X to <person>" without a source still falls through to the normal transaction flow.
+- Fallback replies improved (static messages + `generate_fallback_reply` prompt) to describe logging, debts, budgets, spending questions, and wallet management, and what Purch can't do yet.
+- AI ask limits: `rate_limit.py` sliding windows, 50 asks per 5h and 200 per rolling 24h per user, in-memory (resets on restart). `POST /api/chat` consumes one ask after validation (cached client retries and wallet-pick calls don't count); 429 detail says when the next ask opens. `GET /api/chat/usage` returns the snapshot; `ChatResponse.usage` rides along on replies.
+- Chat page shows Hairline `UsageMeter`: two compact rings in the composer footer (5h, Today) and full bar meter(s) above the composer when ≤20% left or out. Meter reset label includes time. Frontend no longer retries 4xx (400/401/403/409/422/429).
+- Home: StreakChain moved above the "Left to spend" hero; first logged transaction of the day auto-adds today's check-in, manual "Check in today" still works. Profile icon shows the user's initial or Google avatar (from Supabase `user_metadata.avatar_url`/`picture`). Dock: Home · Wallets · + · Chat · Log (Plan lives behind profile); Wallets active state on `/wallets`. Log/Plan/Wallets loading use `PageSkeleton`. `--surface` token added so Hairline `bg-surface` renders.
+- FastAPI version marker 005 (needs Render redeploy).

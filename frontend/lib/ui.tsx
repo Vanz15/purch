@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { MessageCircle, Home, ReceiptText, Target, Plus } from "lucide-react";
+import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
 // Shared class fragments matching the Purch redesign palette + type scale.
@@ -101,12 +101,13 @@ export function ToneChip({ tone }: { tone: string }) {
 import { PanelLeftClose, PanelLeftOpen, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 
+// Dock order: Home · Wallets · + · Chat · Log. Plan lives behind the profile icon.
 const NAV = [
-  { href: "/home", label: "Home", icon: Home },
-  { href: "/log", label: "Log", icon: ReceiptText },
+  { href: "/wallets", label: "Wallets", icon: Wallet },
   { href: "/chat", label: "Chat", icon: MessageCircle },
-  { href: "/plan", label: "Plan", icon: Target },
+  { href: "/log", label: "Log", icon: ReceiptText },
 ];
+const HOME_ITEM = { href: "/home", label: "Home", icon: Home };
 
 function DockLink({ item, active }: { item: (typeof NAV)[number]; active?: string }) {
   const Icon = item.icon;
@@ -121,13 +122,13 @@ function DockLink({ item, active }: { item: (typeof NAV)[number]; active?: strin
 export function MobileDock({ active }: { active?: string }) {
   return (
     <nav className="purch-mobile-dock" aria-label="Main navigation">
+      <DockLink item={HOME_ITEM} active={active} />
       <DockLink item={NAV[0]} active={active} />
-      <DockLink item={NAV[1]} active={active} />
       <Link href="/log?add=1" className="purch-dock-plus" aria-label="Log an expense">
         <Plus size={26} strokeWidth={2.5} />
       </Link>
+      <DockLink item={NAV[1]} active={active} />
       <DockLink item={NAV[2]} active={active} />
-      <DockLink item={NAV[3]} active={active} />
     </nav>
   );
 }

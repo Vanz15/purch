@@ -16,6 +16,7 @@ Branch order in `send_message` is load-bearing and MUST stay:
 import asyncio
 import logging
 import os
+import re
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -23,7 +24,7 @@ from pydantic import BaseModel
 
 from app.deps import get_current_user_id
 from app.services import bootstrap as backend
-from app.services import wallet_backend, wallet_intent
+from app.services import rate_limit, wallet_actions, wallet_backend, wallet_intent
 from app.services.errors import safe_banner_message, safe_error_message
 from app.routers.analytics import _cache, _cache_times
 
@@ -120,6 +121,8 @@ class ChatResponse(BaseModel):
     pending_wallet: dict | None = None
     wallet_choices: list[WalletChoice] = []
     awaiting_wallet: bool = False
+    # AI-ask rate limit state after this request (see app.services.rate_limit).
+    usage: dict | None = None
 
 
 class ChooseWalletRequest(BaseModel):
@@ -242,6 +245,245 @@ def _wallet_query_reply(user_id: str, prompt: str, ctx) -> str:
         + "\n".join(lines)
         + f"\n\nSpendable total: ₱{wallet_backend.money(totals['assets'])}"
     )
+
+
+def _set_wallet_balance(user_id: str, target: dict, new_balance: float) -> None:
+    """Persist a new balance for an existing wallet (ledger entry written)."""
+    wallet_backend.update_wallet(
+        user_id,
+        int(target["id"]),
+        str(target["name"]),
+        str(target.get("wallet_type") or "Other"),
+        float(new_balance),
+        str(target.get("note") or ""),
+        str(target.get("color") or ""),
+    )
+
+
+def _wallet_action_reply(user_id: str, prompt: str) -> tuple[str, bool]:
+    """Handle chat requests that manage wallets: transfer, set balance,
+    empty, add/take an amount, create, rename.
+
+    Returns (reply_text, changed). Empty reply means "not a wallet command,
+    continue with the normal chat flow".
+    """
+    if not wallet_backend.available():
+        return "", False
+    wallets = wallet_backend.list_wallets(user_id)
+
+    parsed = wallet_actions.parse_wallet_action(prompt, wallets)
+    if parsed is None:
+        if not wallet_actions.looks_like_wallet_command(prompt, wallets):
+            return "", False
+        try:
+            from app.services import wallet_llm
+
+            llm = wallet_llm.extract_wallet_action(prompt, wallets)
+        except Exception as e:
+            logger.exception(f"wallet action extraction failed: {e}")
+            llm = {}
+        if not llm.get("is_wallet_action"):
+            return "", False
+        parsed = wallet_actions.from_llm(llm)
+        if parsed is None:
+            return "", False
+
+    action = str(parsed.get("action") or "")
+    amount = float(parsed.get("amount") or 0.0)
+    money = wallet_backend.money
+    names = ", ".join(str(w["name"]) for w in wallets)
+
+    def resolve(hint: object) -> dict | None:
+        clean = wallet_actions.clean_hint(str(hint or ""))
+        if not clean or not wallets:
+            return None
+        return wallet_backend.match_wallet(wallets, clean)
+
+    def no_wallets() -> str:
+        return (
+            "You don't have any wallets yet. Create one first — try "
+            "“create a wallet called Cash with 500”."
+        )
+
+    def unknown(hint: object) -> str:
+        return (
+            f"I couldn't match “{wallet_actions.clean_hint(str(hint or ''))}” to one of your wallets. "
+            f"Your wallets: {names}."
+        )
+
+    # ---- create: no existing wallet needed --------------------------------
+    if action == "create":
+        name = wallet_actions.clean_hint(
+            str(parsed.get("new_name") or parsed.get("wallet_hint") or "")
+        )[:40].strip()
+        if not name or re.fullmatch(r"[\d,.\s]+", name):
+            return "What should I name the new wallet? Try “create a wallet called BDO with 5000”.", False
+        wtype = str(parsed.get("wallet_type") or "")
+        if wtype not in wallet_backend.WALLET_TYPES:
+            wtype = wallet_actions.infer_wallet_type(name)
+        try:
+            wid = wallet_backend.create_wallet(
+                user_id, name, wtype, max(amount, 0.0), ""
+            )
+        except ValueError as e:
+            return str(e), False
+        except Exception:
+            logger.exception("chat wallet create failed")
+            return "I couldn't create that wallet just now. Please try again.", False
+        created = wallet_backend.get_wallet(user_id, wid)
+        balance = float(created["balance"]) if created else 0.0
+        return f"👛 Created wallet “{name}” ({wtype}) with ₱{money(balance)}.", True
+
+    # Everything else needs at least one existing wallet.
+    if not wallets:
+        return no_wallets(), False
+
+    # ---- rename -----------------------------------------------------------
+    if action == "rename":
+        src = resolve(parsed.get("wallet_hint"))
+        new_name = wallet_actions.clean_hint(str(parsed.get("new_name") or ""))[:40].strip()
+        if src is None:
+            return f"I couldn't find the wallet to rename. Your wallets: {names}.", False
+        if not new_name or re.fullmatch(r"[\d,.\s]+", new_name):
+            return f"Rename “{src['name']}” to what? Try “rename {src['name']} to Baon”.", False
+        if new_name.lower() == str(src["name"]).lower():
+            return f"This wallet is already called “{src['name']}”.", False
+        try:
+            wallet_backend.update_wallet(
+                user_id,
+                int(src["id"]),
+                new_name,
+                str(src["wallet_type"]),
+                float(src["balance"]),
+                str(src.get("note") or ""),
+                str(src.get("color") or ""),
+            )
+        except ValueError as e:
+            return str(e), False
+        except Exception:
+            logger.exception("chat wallet rename failed")
+            return "I couldn't rename that wallet just now. Please try again.", False
+        return f"✏️ Renamed “{src['name']}” to “{new_name}”.", True
+
+    # ---- set balance ------------------------------------------------------
+    if action == "set_balance":
+        target = resolve(parsed.get("wallet_hint"))
+        if target is None:
+            return unknown(parsed.get("wallet_hint")), False
+        if not parsed.get("amount_stated"):
+            return f"What should I set {target['name']}'s balance to?", False
+        if amount < 0:
+            return "A wallet balance can't be negative — use a Debt wallet for what you owe.", False
+        old = float(target["balance"])
+        if abs(amount - old) < 0.005:
+            return f"{target['name']} already has ₱{money(old)} — nothing to change.", False
+        try:
+            _set_wallet_balance(user_id, target, amount)
+        except Exception:
+            logger.exception("chat wallet set balance failed")
+            return "I couldn't update that wallet just now. Please try again.", False
+        return (
+            f"✅ {target['name']} balance set to ₱{money(amount)} "
+            f"(was ₱{money(old)})."
+        ), True
+
+    # ---- empty ------------------------------------------------------------
+    if action == "empty":
+        target = resolve(parsed.get("wallet_hint"))
+        if target is None:
+            return unknown(parsed.get("wallet_hint")), False
+        old = float(target["balance"])
+        if abs(old) < 0.005:
+            return f"{target['name']} is already empty (₱0.00).", False
+        try:
+            _set_wallet_balance(user_id, target, 0.0)
+        except Exception:
+            logger.exception("chat wallet empty failed")
+            return "I couldn't empty that wallet just now. Please try again.", False
+        return (
+            f"🧹 Emptied {target['name']} — balance is now ₱0.00 "
+            f"(was ₱{money(old)})."
+        ), True
+
+    # ---- add / take an amount --------------------------------------------
+    if action == "adjust":
+        target = resolve(parsed.get("wallet_hint"))
+        if target is None:
+            return unknown(parsed.get("wallet_hint")), False
+        direction = "subtract" if parsed.get("direction") == "subtract" else "add"
+        if not parsed.get("amount_stated") or amount <= 0:
+            if direction == "subtract":
+                return f"How much should I take out of {target['name']}?", False
+            return f"How much should I add to {target['name']}?", False
+        old = float(target["balance"])
+        if direction == "subtract":
+            if amount > old + 0.005:
+                return (
+                    f"“{target['name']}” only has ₱{money(old)} — can't take "
+                    f"₱{money(amount)} out."
+                ), False
+            new_balance = round(old - amount, 2)
+        else:
+            new_balance = round(old + amount, 2)
+        try:
+            _set_wallet_balance(user_id, target, new_balance)
+        except Exception:
+            logger.exception("chat wallet adjust failed")
+            return "I couldn't update that wallet just now. Please try again.", False
+        if direction == "subtract":
+            return (
+                f"➖ Took ₱{money(amount)} from {target['name']} — "
+                f"new balance ₱{money(new_balance)}."
+            ), True
+        return (
+            f"➕ Added ₱{money(amount)} to {target['name']} — "
+            f"new balance ₱{money(new_balance)}."
+        ), True
+
+    # ---- transfer ---------------------------------------------------------
+    if action == "transfer":
+        verb = str(parsed.get("verb") or "transfer").lower()
+        has_from = bool(parsed.get("has_from"))
+        # "send 500 to Maria / to gcash" without a source is a payment, not a
+        # wallet-to-wallet transfer — let the normal transaction flow log it.
+        if verb == "send" and not has_from:
+            return "", False
+        src_hint = str(parsed.get("wallet_hint") or "")
+        dst_hint = str(parsed.get("to_wallet_hint") or "")
+        src = resolve(src_hint)
+        dst = resolve(dst_hint)
+        if src is None and src_hint:
+            return unknown(src_hint), False
+        if dst is None and dst_hint:
+            return unknown(dst_hint), False
+        if src is None:
+            return (
+                f"Which wallet should I transfer ₱{money(amount)} from? "
+                f"Your wallets: {names}."
+            ), False
+        if dst is None:
+            return (
+                f"Which wallet should the ₱{money(amount)} go to? "
+                f"Your wallets: {names}."
+            ), False
+        if not parsed.get("amount_stated") or amount <= 0:
+            return f"How much should I transfer from {src['name']} to {dst['name']}?", False
+        try:
+            updated_src, updated_dst = wallet_backend.transfer(
+                user_id, int(src["id"]), int(dst["id"]), amount
+            )
+        except ValueError as e:
+            return str(e), False
+        except Exception:
+            logger.exception("chat wallet transfer failed")
+            return "I couldn't move that money just now. Please try again.", False
+        return (
+            f"💸 Moved ₱{money(amount)} from {src['name']} to {dst['name']}.\n"
+            f"{updated_src['name']}: ₱{money(updated_src['balance'])} · "
+            f"{updated_dst['name']}: ₱{money(updated_dst['balance'])}"
+        ), True
+
+    return "", False
 
 
 def _debt_intent_reply(user_id: str, prompt: str) -> str:
@@ -466,7 +708,9 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
 
     cached = _cached_reply(user_id, req.client_request_id)
     if cached is not None:
-        return ChatResponse(**cached)
+        payload = dict(cached)
+        payload["usage"] = rate_limit.snapshot(user_id)
+        return ChatResponse(**payload)
 
     # ---- Branch 1: wallet-selection HARD GATE -------------------------------
     if _wallet_selection_required(req):
@@ -485,12 +729,18 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     if not prompt:
         raise HTTPException(status_code=400, detail="Type something first — even 'coffee 150' works.")
 
+    # ---- AI ask rate limit: 50 per rolling 5 hours, 200 per rolling day ----
+    allowed, usage = rate_limit.consume(user_id)
+    if not allowed:
+        raise HTTPException(status_code=429, detail=rate_limit.blocked_message(usage))
+
     ctx = _Ctx(req)
     result: dict = {}
     response_text = ""
     meta = ""
     fatal_error = False
     last_tx: dict = {}
+    wallet_changed = False
 
     try:
         has_llm_key = bool(
@@ -503,16 +753,21 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
         # ---- Branch 2: debt/lent intent (before generic extraction) ---------
         debt_answer = _debt_intent_reply(user_id, prompt)
 
+        # ---- Branch 2b: wallet management (transfer / set / empty / ...) ----
+        wallet_manage_answer, wallet_changed = (
+            ("", False) if debt_answer else _wallet_action_reply(user_id, prompt)
+        )
+
         # ---- Branch 3: wallet balance question ------------------------------
         wallet_answer = (
             ""
-            if debt_answer
+            if (debt_answer or wallet_manage_answer)
             else _wallet_query_reply(user_id, prompt, ctx)
         )
 
         # ---- Branch 4: pending currency conversion --------------------------
         conv_reply = None
-        if not (debt_answer or wallet_answer) and ctx.pending_conversion:
+        if not (debt_answer or wallet_manage_answer or wallet_answer) and ctx.pending_conversion:
             conv = ctx.pending_conversion
             try:
                 php_amount = float(str(prompt).strip().replace(",", ""))
@@ -544,6 +799,10 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
 
         if debt_answer:
             response_text = debt_answer
+        elif wallet_manage_answer:
+            response_text = wallet_manage_answer
+            if wallet_changed:
+                _invalidate_analytics_cache(user_id)
         elif wallet_answer:
             response_text = wallet_answer
         elif conv_reply is not None:
@@ -706,6 +965,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
         pending_wallet=pending_wallet_resp,
         wallet_choices=wallet_choices,
         awaiting_wallet=awaiting_wallet,
+        usage=rate_limit.snapshot(user_id),
     )
     if not fatal_error:
         _store_reply(user_id, req.client_request_id, reply.model_dump())
@@ -744,6 +1004,12 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
     return ChatResponse(
         response=wallet_backend.movement_note(updated, tx_type)
     )
+
+
+@router.get("/usage")
+async def chat_usage(user_id: str = Depends(get_current_user_id)):
+    """Current AI ask usage for the signed-in user (not counted as an ask)."""
+    return rate_limit.snapshot(user_id)
 
 
 @router.get("/prompt-chips", response_model=list[str])

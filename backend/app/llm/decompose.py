@@ -102,7 +102,8 @@ RULES:
    punctuation). If recent conversation makes a short follow-up clear
    ("that one", "make it 150", "from my gcash"), use that context. If a
    financial request is genuinely unsupported (e.g. investing, recurring
-   subscriptions, bank transfers), classify it as `chat` so the reply can
+   subscriptions, transfers to other people's bank accounts), classify it
+   as `chat` so the reply can
    say plainly what Purch can't do and what it can do instead.
 1. Most messages are ONE action. Only produce multiple actions when the
    message clearly names multiple distinct things to do — connected by

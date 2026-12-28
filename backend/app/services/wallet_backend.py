@@ -570,6 +570,73 @@ def apply_transaction(
     return get_wallet(user_id, wallet_id)
 
 
+def transfer(user_id: str, from_id: int, to_id: int, amount: float) -> tuple[dict, dict]:
+    """Move money between two of the user's wallets, atomically.
+
+    Writes two ledger rows (`transfer_out` on the source, `transfer_in` on
+    the destination) and returns the refreshed (source, destination) dicts.
+    Raises ValueError with a friendly message when the move can't happen.
+    """
+    amt = round(float(amount or 0.0), 2)
+    if amt <= 0:
+        raise ValueError("Transfer amount must be more than ₱0.00.")
+    if int(from_id) == int(to_id):
+        raise ValueError("Pick two different wallets — the source and destination are the same.")
+    engine = _engine()
+    if engine is None:
+        raise RuntimeError("Wallet storage is unavailable.")
+    src = get_wallet(user_id, from_id)
+    dst = get_wallet(user_id, to_id)
+    if src is None or dst is None:
+        raise ValueError("That wallet no longer exists.")
+    if float(src["balance"]) + 0.005 < amt:
+        raise ValueError(
+            f"“{src['name']}” only has ₱{money(float(src['balance']))} — "
+            f"can't move ₱{money(amt)}."
+        )
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE wallets SET balance = balance - :amt, updated_at = :ts "
+                "WHERE id = :id AND user_id = :uid"
+            ),
+            {"amt": amt, "ts": now, "id": int(from_id), "uid": user_id},
+        )
+        conn.execute(
+            text(
+                "UPDATE wallets SET balance = balance + :amt, updated_at = :ts "
+                "WHERE id = :id AND user_id = :uid"
+            ),
+            {"amt": amt, "ts": now, "id": int(to_id), "uid": user_id},
+        )
+        for wid, delta, etype, desc in (
+            (int(from_id), -amt, "transfer_out", f"Transfer to {dst['name']}"[:180]),
+            (int(to_id), amt, "transfer_in", f"Transfer from {src['name']}"[:180]),
+        ):
+            conn.execute(
+                text(
+                    "INSERT INTO wallet_ledger "
+                    "(wallet_id, user_id, transaction_id, amount_delta, "
+                    "entry_type, description, created_at) VALUES "
+                    "(:wid, :uid, NULL, :delta, :etype, :desc, :ts)"
+                ),
+                {
+                    "wid": wid,
+                    "uid": user_id,
+                    "delta": delta,
+                    "etype": etype,
+                    "desc": desc,
+                    "ts": now,
+                },
+            )
+    updated_src = get_wallet(user_id, from_id)
+    updated_dst = get_wallet(user_id, to_id)
+    if updated_src is None or updated_dst is None:
+        raise RuntimeError("Wallet storage is unavailable.")
+    return updated_src, updated_dst
+
+
 def revise_transaction_wallet(user_id: str, transaction_id: int, old_amount: float, new_amount: float) -> None:
     """Keep a wallet balance correct after a transaction amount changes.
 
