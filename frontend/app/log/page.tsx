@@ -68,6 +68,19 @@ function dayLabel(key: string): string {
   });
 }
 
+function wantsAddFromUrl(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("add") === "1";
+}
+
+function clearAddParam(): void {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("add") !== "1") return;
+  url.searchParams.delete("add");
+  window.history.replaceState({}, "", url.pathname + (url.search ? url.search : ""));
+}
+
 export default function LogPage() {
   const router = useRouter();
   const auth = useAuthGuard();
@@ -195,13 +208,17 @@ export default function LogPage() {
       }
       const p = normalizeProfile(res.profile);
       setProfile(p);
-      await refresh();
-      if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("add") === "1") {
+      // Open the Add sheet as soon as the profile is ready — do not wait for
+      // transactions/wallets to refresh (that was the ~2s delay on +).
+      if (wantsAddFromUrl()) {
+        clearAddParam();
         startAdd(p.categories || []);
       }
+      setLoading(false);
+      // Load entries and wallets in the background; the sheet stays usable.
+      refresh().catch((e: any) => setError(String(e?.message || "Could not load your log.")));
     } catch (e: any) {
       setError(e?.message || "Could not load your log.");
-    } finally {
       setLoading(false);
     }
   }, [router, refresh]);
@@ -209,6 +226,15 @@ export default function LogPage() {
   useEffect(() => {
     if (auth.ready) load();
   }, [auth.ready, load]);
+
+  // Mobile dock + while already on Log: open the Add sheet directly.
+  useEffect(() => {
+    if (!auth.ready || loading) return;
+    const onAdd = () => openAdd();
+    window.addEventListener("purch:add-entry", onAdd);
+    return () => window.removeEventListener("purch:add-entry", onAdd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.ready, loading, cats]);
 
   function openAdd() {
     startAdd(cats);
@@ -224,8 +250,21 @@ export default function LogPage() {
     setCategory(
       tx.category || (t === "transfer" ? "Transfer" : t === "received" ? INCOME_CATS[0] : t === "borrowed" ? BORROW_CATS[0] : "Other")
     );
-    setWalletId("");
-    setToWalletId("");
+    // Prefill the current account(s) so the edit sheet can move the entry.
+    const findWalletId = (name?: string) => {
+      const key = String(name || "").trim().toLowerCase();
+      if (!key) return "";
+      const match = wallets.find((w) => String(w.name || "").trim().toLowerCase() === key);
+      return match ? String(match.id) : "";
+    };
+    if (t === "transfer") {
+      const parts = String(tx.wallet || "").split("→");
+      setWalletId(findWalletId(parts[0]));
+      setToWalletId(findWalletId(parts[1]));
+    } else {
+      setWalletId(findWalletId(tx.wallet));
+      setToWalletId("");
+    }
     setSplits([]);
     setFormError("");
     setSheetOpen(true);
@@ -299,8 +338,18 @@ export default function LogPage() {
   const isInflowTx = isInflowType(txType);
   const isTransferTx = txType === "transfer";
   const showKind = txType === "purchase" || txType === "lent" || txType === "given";
-  const activeWallet = activeWallets.find((w) => String(w.id) === walletId) ?? null;
-  const toWallet = activeWallets.find((w) => String(w.id) === toWalletId) ?? null;
+  // On edit, keep the currently linked account selectable even if archived.
+  const formWallets = useMemo(() => {
+    if (!editing) return activeWallets;
+    const extra = wallets.filter(
+      (w) =>
+        !activeWallets.some((a) => a.id === w.id) &&
+        (String(w.id) === walletId || String(w.id) === toWalletId)
+    );
+    return [...activeWallets, ...extra];
+  }, [editing, activeWallets, wallets, walletId, toWalletId]);
+  const activeWallet = formWallets.find((w) => String(w.id) === walletId) ?? null;
+  const toWallet = formWallets.find((w) => String(w.id) === toWalletId) ?? null;
   const totalAmount = num(amount);
   const splitTotal = Math.round(splits.reduce((s, x) => s + num(x.amount), 0) * 100) / 100;
   const primaryRemainder = Math.round((totalAmount - splitTotal) * 100) / 100;
@@ -333,9 +382,11 @@ export default function LogPage() {
     if (txType === "transfer") {
       if (!walletId || !toWalletId) return setFormError("Pick the account to move money from and to.");
       if (walletId === toWalletId) return setFormError("Pick two different accounts for a transfer.");
-      const src = activeWallets.find((w) => String(w.id) === walletId);
-      const dst = activeWallets.find((w) => String(w.id) === toWalletId);
-      if (src && num(src.balance) + 0.005 < amt) {
+      const src = formWallets.find((w) => String(w.id) === walletId);
+      const dst = formWallets.find((w) => String(w.id) === toWalletId);
+      // On edit the backend reverses the old transfer before checking funds;
+      // only pre-check on a new transfer where current balances are final.
+      if (!editing && src && num(src.balance) + 0.005 < amt) {
         return setFormError(`${src.name} only has ${peso(num(src.balance), 2)}. Can't move ${peso(amt, 2)}.`);
       }
       if (!name && dst) name = `Transfer to ${dst.name}`;
@@ -373,7 +424,22 @@ export default function LogPage() {
     try {
       if (editing?.transaction_id != null) {
         const editCategory = txType === "transfer" ? editing.category || "Transfer" : category;
-        await api.transactions.update(editing.transaction_id, { item: name || editing.item, amount: amt, category: editCategory });
+        if (txType === "transfer") {
+          await api.transactions.update(editing.transaction_id, {
+            item: name || editing.item,
+            amount: amt,
+            category: editCategory,
+            wallet_id: Number(walletId),
+            to_wallet_id: Number(toWalletId),
+          });
+        } else {
+          await api.transactions.update(editing.transaction_id, {
+            item: name || editing.item,
+            amount: amt,
+            category: editCategory,
+            wallet_id: walletId ? Number(walletId) : 0,
+          });
+        }
       } else if (txType === "transfer") {
         await api.transactions.create({
           item: name,
@@ -592,8 +658,8 @@ export default function LogPage() {
                 </>
               )}
 
-              {/* Transfer: From → To */}
-              {isTransferTx && !editing && (
+              {/* Transfer: From → To (new or edit) */}
+              {isTransferTx && (
                 <>
                   <label className="block">
                     <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">From</span>
@@ -607,7 +673,7 @@ export default function LogPage() {
                       }}
                     >
                       <option value="">Pick an account</option>
-                      {activeWallets.map((w) => (
+                      {formWallets.map((w) => (
                         <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
                       ))}
                     </select>
@@ -616,44 +682,55 @@ export default function LogPage() {
                     <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">To</span>
                     <select className="m-input" value={toWalletId} onChange={(e) => setToWalletId(e.target.value)}>
                       <option value="">Pick an account</option>
-                      {activeWallets.filter((w) => String(w.id) !== walletId).map((w) => (
+                      {formWallets.filter((w) => String(w.id) !== walletId).map((w) => (
                         <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
                       ))}
                     </select>
                   </label>
                   {activeWallet && toWallet ? (
                     <span className="block text-[12px] text-[color:var(--purch-taupe)]">
-                      Moves {peso(totalAmount, 2)} from {activeWallet.name} to {toWallet.name}. Both balances update; it is not counted as spending.
+                      Moves {peso(totalAmount, 2)} from {activeWallet.name} to {toWallet.name}. Both balances update; not counted as spending.
+                      {editing ? " Old accounts are corrected automatically." : ""}
                     </span>
-                  ) : activeWallets.length < 2 ? (
+                  ) : formWallets.length < 2 ? (
                     <span className="block text-[12px] text-[color:var(--purch-taupe)]">Add at least two accounts in Accounts to log a transfer.</span>
                   ) : null}
                 </>
               )}
 
-              {/* Outflow: paid from */}
-              {isOutflowType(txType) && !editing && (
+              {/* Outflow: paid from / linked account */}
+              {isOutflowType(txType) && (
                 <label className="block">
-                  <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Paid from (optional)</span>
+                  <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                    {editing ? "Account" : "Paid from (optional)"}
+                  </span>
                   <select className="m-input" value={walletId} onChange={(e) => setWalletId(e.target.value)}>
                     <option value="">No account (just track it)</option>
-                    {activeWallets.map((w) => (
+                    {formWallets.map((w) => (
                       <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
                     ))}
                   </select>
-                  {activeWallet && (
+                  {editing ? (
+                    <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
+                      {activeWallet
+                        ? `Linked to ${activeWallet.name}. Changing this moves the entry and corrects both account balances.`
+                        : "No account linked. Picking one applies this entry's balance effect there."}
+                    </span>
+                  ) : activeWallet ? (
                     <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
                       Saving will subtract {peso(totalAmount, 2)} from {activeWallet.name}.
                     </span>
-                  )}
+                  ) : null}
                 </label>
               )}
 
-              {/* Inflow: deposit to + optional split across other wallets */}
-              {isInflowTx && !editing && (
+              {/* Inflow: deposit to / linked account + optional split (new only) */}
+              {isInflowTx && (
                 <>
                   <label className="block">
-                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Deposit to (optional)</span>
+                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                      {editing ? "Account" : "Deposit to (optional)"}
+                    </span>
                     <select
                       className="m-input"
                       value={walletId}
@@ -663,19 +740,25 @@ export default function LogPage() {
                         if (v) setSplits((prev) => prev.filter((s) => s.walletId !== v));
                       }}
                     >
-                      <option value="">No primary account</option>
-                      {activeWallets.map((w) => (
+                      <option value="">{editing ? "No account (just track it)" : "No primary account"}</option>
+                      {formWallets.map((w) => (
                         <option key={w.id} value={w.id}>{w.name} — {peso(Number(w.balance), 2)}</option>
                       ))}
                     </select>
-                    {activeWallet && (
+                    {editing ? (
+                      <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
+                        {activeWallet
+                          ? `Linked to ${activeWallet.name}. Changing this moves the entry and corrects both account balances.`
+                          : "No account linked. Picking one adds this entry's amount to that account."}
+                      </span>
+                    ) : activeWallet ? (
                       <span className="mt-1 block text-[12px] text-[color:var(--purch-taupe)]">
                         Adds {splits.length > 0 ? "what remains" : peso(totalAmount, 2)} to {activeWallet.name}.
                       </span>
-                    )}
+                    ) : null}
                   </label>
 
-                  {activeWallets.length > 0 ? (
+                  {!editing && (activeWallets.length > 0 ? (
                     <div className="rounded-2xl border border-[#e8e8ee] bg-[#fafafa] p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
@@ -747,17 +830,10 @@ export default function LogPage() {
                     <span className="block text-[12px] text-[color:var(--purch-taupe)]">
                       Add an account in Accounts first if you want this to update a wallet balance or split across wallets.
                     </span>
-                  )}
+                  ))}
                 </>
               )}
 
-              {editing?.wallet && (
-                <p className="m-0 text-[12px] text-[color:var(--purch-taupe)]">
-                  {isTransferTx
-                    ? `Accounts stay the same: ${editing.wallet}. Changing the amount also corrects both accounts.`
-                    : `Account stays the same: ${editing.wallet}. Changing the amount also corrects that account.`}
-                </p>
-              )}
               {editing && isInflowTx && (
                 <p className="m-0 text-[12px] text-[color:var(--purch-taupe)]">
                   Tip: split income entries show as separate records per wallet — edit or delete each one on its own.

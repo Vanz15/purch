@@ -65,6 +65,35 @@ def supports_wallet_column(engine: Engine | None = None) -> bool:
     return ok
 
 
+def ensure_transaction_schema() -> bool:
+    """Idempotent, best-effort column migration for transactions.
+
+    Matches docs/migrations/2026-12-25_transaction_type.sql so a deploy can
+    never run against a table missing `transaction_type` or `wallet`.
+    Requires table-owner privileges; failures are logged and ignored.
+    """
+    if not USE_POSTGRES:
+        return False
+    try:
+        engine = get_engine()
+        with engine.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS "
+                "transaction_type text NOT NULL DEFAULT 'purchase'"
+            ))
+            conn.execute(text(
+                "ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS "
+                "wallet text DEFAULT ''"
+            ))
+        _type_column_cache.clear()
+        _wallet_column_cache.clear()
+        logging.info("transactions schema verified (transaction_type, wallet).")
+        return True
+    except Exception as e:
+        logging.warning(f"transactions schema auto-migration skipped: {e}")
+        return False
+
+
 def _normalize_transaction_type(value: object) -> str:
     tx_type = str(value or "purchase").strip().lower()
     return tx_type if tx_type in VALID_TRANSACTION_TYPES else "purchase"
@@ -484,12 +513,14 @@ def pg_update_transaction(
     item: Optional[str] = None,
     amount: Optional[float] = None,
     category: Optional[str] = None,
+    wallet: Optional[str] = None,
 ) -> bool:
     if amount is not None and float(amount) <= 0:
         raise ValueError("amount must be positive")
     if not user_id:
         return False
 
+    engine = get_engine()
     sets: list[str] = []
     params: dict[str, object] = {"id": int(tx_id), "uid": user_id}
     if item is not None:
@@ -501,13 +532,15 @@ def pg_update_transaction(
     if category is not None:
         sets.append("category = :category")
         params["category"] = category
+    if wallet is not None and supports_wallet_column(engine):
+        sets.append("wallet = :wallet")
+        params["wallet"] = str(wallet)
     if not sets:
         return False
     sql = (
         "UPDATE transactions SET " + ", ".join(sets)
         + " WHERE id = :id AND user_id = :uid"
     )
-    engine = get_engine()
     with engine.begin() as conn:
         result = conn.execute(text(sql), params)
         return result.rowcount > 0

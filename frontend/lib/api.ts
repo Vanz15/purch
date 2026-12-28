@@ -393,7 +393,7 @@ export const api = {
         }>,
         "transactions", "analytics", "wallets"
       ),
-    update: (id: number, body: { item?: string; amount?: number; category?: string }) =>
+    update: (id: number, body: { item?: string; amount?: number; category?: string; wallet_id?: number; to_wallet_id?: number }) =>
       after(
         retryFetch(`/api/transactions/${id}`, {
           method: "PUT",

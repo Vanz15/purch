@@ -345,10 +345,13 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
   height: 54px;
   margin-top: -24px;
   border-radius: 9999px;
+  border: 0;
   background: #fff;
   color: #0b0b0e;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   flex-shrink: 0;
+  cursor: pointer;
+  padding: 0;
 }
 .purch-dock-plus:active { transform: scale(0.95); }
 @media (max-width: 639px) {

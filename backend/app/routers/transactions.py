@@ -13,7 +13,12 @@ from sqlalchemy import text
 from app.deps import get_current_user_id
 from app.services import bootstrap as backend
 from app.services import wallet_backend as wallet_service
-from app.services.db_backend import VALID_TRANSACTION_TYPES, get_engine, supports_transaction_type
+from app.services.db_backend import (
+    VALID_TRANSACTION_TYPES,
+    get_engine,
+    supports_transaction_type,
+    supports_wallet_column,
+)
 from app.routers.analytics import _cache, _cache_times
 
 logger = logging.getLogger("purch.transactions")
@@ -389,6 +394,11 @@ class TransactionUpdate(BaseModel):
     item: str | None = None
     amount: float | None = None
     category: str | None = None
+    # Single-wallet entries: positive = move to this wallet, 0 = no wallet,
+    # None = leave unchanged. Transfers use wallet_id as the new From wallet
+    # together with to_wallet_id.
+    wallet_id: int | None = None
+    to_wallet_id: int | None = None
 
 
 @router.put("/{transaction_id}")
@@ -397,19 +407,35 @@ async def update_transaction(
     body: TransactionUpdate,
     user_id: str = Depends(get_current_user_id),
 ):
-    """Edit a transaction's item / amount / category. Ownership is enforced
-    by the user_id scoping inside pg_update_transaction; amount edits also
-    adjust the linked wallet."""
+    """Edit a transaction's fields and/or accounts.
+
+    Ownership is scoped by user_id. Amount changes revise the linked ledger;
+    wallet changes reverse the old account effect and apply it to the new
+    account (or reverse both sides and re-apply for a transfer).
+    """
     if not backend.is_postgres():
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
-    if body.item is None and body.amount is None and body.category is None:
+    if (
+        body.item is None
+        and body.amount is None
+        and body.category is None
+        and body.wallet_id is None
+        and body.to_wallet_id is None
+    ):
         raise HTTPException(status_code=400, detail="Nothing to update.")
     if body.amount is not None and (not math.isfinite(float(body.amount)) or float(body.amount) <= 0):
         raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+
+    engine = get_engine()
+    wallet_expr = "COALESCE(wallet, '')" if supports_wallet_column(engine) else "''"
+    type_expr = "COALESCE(transaction_type, 'purchase')" if supports_transaction_type(engine) else "'purchase'"
     try:
-        with get_engine().connect() as conn:
+        with engine.connect() as conn:
             existing = conn.execute(
-                text("SELECT amount FROM transactions WHERE id = :id AND user_id = :uid"),
+                text(
+                    f"SELECT amount, item, {wallet_expr}, {type_expr} "
+                    "FROM transactions WHERE id = :id AND user_id = :uid"
+                ),
                 {"id": transaction_id, "uid": user_id},
             ).first()
     except Exception as e:  # pragma: no cover - defensive
@@ -417,19 +443,115 @@ async def update_transaction(
         raise HTTPException(status_code=500, detail="Could not update transaction.")
     if existing is None:
         raise HTTPException(status_code=404, detail="Transaction not found.")
+
+    old_amount = float(existing[0] or 0)
+    old_item = str(existing[1] or "")
+    old_wallet = str(existing[2] or "")
+    tx_type = str(existing[3] or "purchase")
+    new_amount = float(body.amount) if body.amount is not None else old_amount
+    amount_changed = body.amount is not None and abs(new_amount - old_amount) > 1e-9
+    wallet_requested = body.wallet_id is not None or body.to_wallet_id is not None
+
+    new_wallet_label: str | None = None
+    single_wallet_id: int | None = None
+    transfer_from: dict | None = None
+    transfer_to: dict | None = None
+
+    if tx_type == "transfer":
+        if wallet_requested:
+            if (
+                body.wallet_id is None
+                or body.to_wallet_id is None
+                or int(body.wallet_id) <= 0
+                or int(body.to_wallet_id) <= 0
+            ):
+                raise HTTPException(status_code=400, detail="Pick both accounts for a transfer.")
+            if int(body.wallet_id) == int(body.to_wallet_id):
+                raise HTTPException(status_code=400, detail="Pick two different accounts for a transfer.")
+            transfer_from = wallet_service.get_wallet(user_id, int(body.wallet_id))
+            transfer_to = wallet_service.get_wallet(user_id, int(body.to_wallet_id))
+            if transfer_from is None or transfer_to is None:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            new_wallet_label = f"{transfer_from['name']} → {transfer_to['name']}"
+    elif body.wallet_id is not None:
+        wid = int(body.wallet_id)
+        if wid > 0:
+            target = wallet_service.get_wallet(user_id, wid)
+            if target is None:
+                raise HTTPException(status_code=404, detail="Account not found.")
+            single_wallet_id = int(target["id"])
+            new_wallet_label = str(target["name"])
+        elif wid == 0:
+            single_wallet_id = None
+            new_wallet_label = ""
+        else:
+            raise HTTPException(status_code=400, detail="Account not found.")
+
+    wallet_changed = new_wallet_label is not None and new_wallet_label != old_wallet
+    updated = False
     try:
-        updated = backend.update_transaction(
-            transaction_id,
-            user_id=user_id,
-            item=body.item,
-            amount=body.amount,
-            category=body.category,
-        )
-        if updated and body.amount is not None:
-            wallet_service.revise_transaction_wallet(
-                user_id, transaction_id, float(existing[0] or 0), float(body.amount)
+        if tx_type == "transfer" and wallet_changed:
+            # Ledger first: the new source account must have enough after the
+            # old transfer is reversed. A rejected relink leaves both row and
+            # balances untouched.
+            if amount_changed:
+                wallet_service.revise_transaction_wallet(user_id, transaction_id, old_amount, new_amount)
+            try:
+                wallet_service.relink_transfer_wallets(
+                    user_id,
+                    transaction_id,
+                    int(transfer_from["id"]),
+                    int(transfer_to["id"]),
+                    new_amount,
+                )
+            except ValueError as e:
+                if amount_changed:
+                    try:
+                        wallet_service.revise_transaction_wallet(user_id, transaction_id, new_amount, old_amount)
+                    except Exception:
+                        logger.exception("could not restore transfer amount after relink failure")
+                raise HTTPException(status_code=400, detail=str(e))
+            except Exception:
+                if amount_changed:
+                    try:
+                        wallet_service.revise_transaction_wallet(user_id, transaction_id, new_amount, old_amount)
+                    except Exception:
+                        logger.exception("could not restore transfer amount after relink error")
+                raise
+            updated = backend.update_transaction(
+                transaction_id,
+                user_id=user_id,
+                item=body.item,
+                amount=body.amount,
+                category=body.category,
+                wallet=new_wallet_label,
             )
+        else:
+            updated = backend.update_transaction(
+                transaction_id,
+                user_id=user_id,
+                item=body.item,
+                amount=body.amount,
+                category=body.category,
+                wallet=new_wallet_label if (wallet_changed or wallet_requested) else None,
+            )
+            if updated and amount_changed:
+                wallet_service.revise_transaction_wallet(
+                    user_id, transaction_id, old_amount, new_amount
+                )
+            if updated and wallet_changed:
+                # Non-transfer wallet move (single ledger row).
+                wallet_service.relink_transaction_wallet(
+                    user_id,
+                    transaction_id,
+                    single_wallet_id,
+                    new_amount,
+                    str(body.item or old_item or "Transaction"),
+                    tx_type,
+                )
         _invalidate_analytics_cache(user_id)
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:  # pragma: no cover - defensive
@@ -437,7 +559,7 @@ async def update_transaction(
         raise HTTPException(status_code=500, detail="Could not update transaction.")
     if not updated:
         raise HTTPException(status_code=404, detail="Transaction not found.")
-    return {"ok": True}
+    return {"ok": True, "wallet": new_wallet_label if wallet_changed else old_wallet}
 
 
 @router.delete("/{transaction_id}")

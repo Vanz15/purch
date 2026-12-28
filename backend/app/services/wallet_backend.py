@@ -716,6 +716,176 @@ def void_transaction_wallet(user_id: str, transaction_id: int) -> None:
             )
 
 
+def relink_transaction_wallet(
+    user_id: str,
+    transaction_id: int,
+    new_wallet_id: int | None,
+    amount: float,
+    description: str,
+    transaction_type: str = "purchase",
+) -> None:
+    """Move a single-wallet entry's ledger effect to another wallet (or none).
+
+    Reverses every ledger row linked to the transaction, then applies the
+    current amount to `new_wallet_id` when one is given. Runs in one database
+    transaction so a bad target leaves the old balances untouched.
+    """
+    amt = round(abs(float(amount or 0.0)), 2)
+    if amt <= 0:
+        raise ValueError("Amount must be greater than zero.")
+    engine = _engine()
+    if engine is None:
+        raise RuntimeError("Wallet storage is unavailable.")
+    inflow = is_inflow(transaction_type)
+    delta = amt if inflow else -amt
+    entry_type = "income" if inflow else "purchase"
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, wallet_id, amount_delta FROM wallet_ledger "
+                "WHERE user_id = :uid AND transaction_id = :txid"
+            ),
+            {"uid": user_id, "txid": int(transaction_id)},
+        ).all()
+        for ledger_id, wallet_id, old_delta in rows:
+            conn.execute(
+                text(
+                    "UPDATE wallets SET balance = balance - :delta, updated_at = :ts "
+                    "WHERE id = :wid AND user_id = :uid"
+                ),
+                {"delta": float(old_delta or 0.0), "ts": now, "wid": int(wallet_id), "uid": user_id},
+            )
+            conn.execute(
+                text("DELETE FROM wallet_ledger WHERE id = :lid AND user_id = :uid"),
+                {"lid": int(ledger_id), "uid": user_id},
+            )
+        if new_wallet_id:
+            owned = conn.execute(
+                text("SELECT id FROM wallets WHERE id = :wid AND user_id = :uid"),
+                {"wid": int(new_wallet_id), "uid": user_id},
+            ).first()
+            if owned is None:
+                raise ValueError("That wallet no longer exists.")
+            conn.execute(
+                text(
+                    "UPDATE wallets SET balance = balance + :delta, updated_at = :ts "
+                    "WHERE id = :wid AND user_id = :uid"
+                ),
+                {"delta": delta, "ts": now, "wid": int(new_wallet_id), "uid": user_id},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO wallet_ledger "
+                    "(wallet_id, user_id, transaction_id, amount_delta, "
+                    "entry_type, description, created_at) VALUES "
+                    "(:wid, :uid, :txid, :delta, :etype, :desc, :ts)"
+                ),
+                {
+                    "wid": int(new_wallet_id),
+                    "uid": user_id,
+                    "txid": int(transaction_id),
+                    "delta": delta,
+                    "etype": entry_type,
+                    "desc": (description or ("Income" if inflow else "Purchase"))[:180],
+                    "ts": now,
+                },
+            )
+
+
+def relink_transfer_wallets(
+    user_id: str,
+    transaction_id: int,
+    new_from_id: int,
+    new_to_id: int,
+    amount: float,
+) -> None:
+    """Re-point a transfer entry at new source/destination wallets.
+
+    Reverses the old two ledger rows, checks the new source has enough after
+    the reversal, then writes fresh transfer_out / transfer_in rows. Atomic.
+    """
+    amt = round(abs(float(amount or 0.0)), 2)
+    if amt <= 0:
+        raise ValueError("Amount must be greater than zero.")
+    if int(new_from_id) == int(new_to_id):
+        raise ValueError("Need two different wallets. Source and destination same.")
+    engine = _engine()
+    if engine is None:
+        raise RuntimeError("Wallet storage is unavailable.")
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, wallet_id, amount_delta FROM wallet_ledger "
+                "WHERE user_id = :uid AND transaction_id = :txid"
+            ),
+            {"uid": user_id, "txid": int(transaction_id)},
+        ).all()
+        for ledger_id, wallet_id, old_delta in rows:
+            conn.execute(
+                text(
+                    "UPDATE wallets SET balance = balance - :delta, updated_at = :ts "
+                    "WHERE id = :wid AND user_id = :uid"
+                ),
+                {"delta": float(old_delta or 0.0), "ts": now, "wid": int(wallet_id), "uid": user_id},
+            )
+            conn.execute(
+                text("DELETE FROM wallet_ledger WHERE id = :lid AND user_id = :uid"),
+                {"lid": int(ledger_id), "uid": user_id},
+            )
+        src = conn.execute(
+            text("SELECT id, name, balance FROM wallets WHERE id = :id AND user_id = :uid"),
+            {"id": int(new_from_id), "uid": user_id},
+        ).first()
+        dst = conn.execute(
+            text("SELECT id, name, balance FROM wallets WHERE id = :id AND user_id = :uid"),
+            {"id": int(new_to_id), "uid": user_id},
+        ).first()
+        if src is None or dst is None:
+            raise ValueError("That wallet no longer exists.")
+        available = float(src[2] or 0.0)
+        if available + 0.005 < amt:
+            raise ValueError(
+                f"{src[1]} only has ₱{money(available)}. Can't move ₱{money(amt)}."
+            )
+        conn.execute(
+            text(
+                "UPDATE wallets SET balance = balance - :amt, updated_at = :ts "
+                "WHERE id = :id AND user_id = :uid"
+            ),
+            {"amt": amt, "ts": now, "id": int(new_from_id), "uid": user_id},
+        )
+        conn.execute(
+            text(
+                "UPDATE wallets SET balance = balance + :amt, updated_at = :ts "
+                "WHERE id = :id AND user_id = :uid"
+            ),
+            {"amt": amt, "ts": now, "id": int(new_to_id), "uid": user_id},
+        )
+        for wid, delta, etype, desc in (
+            (int(new_from_id), -amt, "transfer_out", f"Transfer to {dst[1]}"[:180]),
+            (int(new_to_id), amt, "transfer_in", f"Transfer from {src[1]}"[:180]),
+        ):
+            conn.execute(
+                text(
+                    "INSERT INTO wallet_ledger "
+                    "(wallet_id, user_id, transaction_id, amount_delta, "
+                    "entry_type, description, created_at) VALUES "
+                    "(:wid, :uid, :txid, :delta, :etype, :desc, :ts)"
+                ),
+                {
+                    "wid": wid,
+                    "uid": user_id,
+                    "txid": int(transaction_id),
+                    "delta": delta,
+                    "etype": etype,
+                    "desc": desc,
+                    "ts": now,
+                },
+            )
+
+
 def apply_purchase(
     user_id: str,
     wallet_id: int,

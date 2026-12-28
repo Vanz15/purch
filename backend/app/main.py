@@ -55,12 +55,18 @@ async def lifespan(app: FastAPI):
     bootstrap.bootstrap()
     if bootstrap.is_postgres():
         logger.info("Postgres/Supabase backend active.")
+        try:
+            from app.services import db_backend
+
+            db_backend.ensure_transaction_schema()
+        except Exception as e:  # pragma: no cover - never block startup
+            logger.warning(f"transaction schema check skipped: {e}")
     else:
         logger.warning("Postgres not configured — SQLite fallback / degraded mode.")
     yield
 
 
-app = FastAPI(title="Purch API", version="013", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="014", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

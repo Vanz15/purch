@@ -172,7 +172,7 @@ def query_transactions(user_id: str, category: str = None, category_mode: str = 
 
 def update_transaction(tx_id: int, user_id: str, **fields) -> bool:
     """Update specific fields of a transaction the user owns. Returns True if updated."""
-    allowed = {"item", "amount", "category"}
+    allowed = {"item", "amount", "category", "wallet"}
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
     if not updates or not user_id:
         return False

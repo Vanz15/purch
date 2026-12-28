@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
@@ -119,14 +120,31 @@ function DockLink({ item, active }: { item: (typeof NAV)[number]; active?: strin
   );
 }
 
+function DockAddButton() {
+  const router = useRouter();
+  const pathname = usePathname();
+  function openAdd() {
+    if (pathname === "/log") {
+      // Already on Log: the route wouldn't remount for "?add=1", so ask the
+      // page to open its Add sheet directly (instant, no navigation).
+      window.dispatchEvent(new CustomEvent("purch:add-entry"));
+    } else {
+      router.push("/log?add=1");
+    }
+  }
+  return (
+    <button type="button" onClick={openAdd} className="purch-dock-plus" aria-label="Add transaction">
+      <Plus size={26} strokeWidth={2.5} />
+    </button>
+  );
+}
+
 export function MobileDock({ active }: { active?: string }) {
   return (
     <nav className="purch-mobile-dock" aria-label="Main navigation">
       <DockLink item={HOME_ITEM} active={active} />
       <DockLink item={NAV[0]} active={active} />
-      <Link href="/log?add=1" className="purch-dock-plus" aria-label="Log an expense">
-        <Plus size={26} strokeWidth={2.5} />
-      </Link>
+      <DockAddButton />
       <DockLink item={NAV[1]} active={active} />
       <DockLink item={NAV[2]} active={active} />
     </nav>
