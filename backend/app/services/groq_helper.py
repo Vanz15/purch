@@ -16,15 +16,18 @@ _MAX_USER_CHARS = 1600
 # for their <think> trace before the final answer.
 _MAX_OUTPUT_TOKENS = 2048
 
-_THINKING_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.6-27b", "deepseek-v4.1-flash")
-_CONVERSATION_MODELS = ("qwen/qwen3.6-27b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant")
+# Groq fallback models (when OPENCODE_API_KEY is not set). Keep only models
+# Groq actually serves; the old qwen/qwen3.6-27b was retired (404).
+_THINKING_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile")
+_CONVERSATION_MODELS = ("llama-3.3-70b-versatile", "openai/gpt-oss-120b", "llama-3.1-8b-instant")
 _MODEL_FALLBACKS = {
-    _THINKING_MODELS[0]: _THINKING_MODELS,
-    _THINKING_MODELS[1]: _THINKING_MODELS,
-    "qwen/qwen3.6-27b": ("qwen/qwen3.6-27b", "deepseek-v4.1-flash"),
+    "openai/gpt-oss-120b": ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"),
+    "openai/gpt-oss-20b": ("openai/gpt-oss-20b", "llama-3.3-70b-versatile"),
+    "llama-3.3-70b-versatile": ("llama-3.3-70b-versatile", "llama-3.1-8b-instant"),
+    "llama-3.1-8b-instant": ("llama-3.1-8b-instant", "llama-3.3-70b-versatile"),
+    "qwen/qwen3.6-27b": ("llama-3.3-70b-versatile", "openai/gpt-oss-20b"),
+    # OpenCode subscription model: no Groq-only fallbacks on that endpoint.
     "deepseek-v4.1-flash": ("deepseek-v4.1-flash",),
-    _CONVERSATION_MODELS[1]: _CONVERSATION_MODELS,
-    _CONVERSATION_MODELS[2]: _CONVERSATION_MODELS,
 }
 
 

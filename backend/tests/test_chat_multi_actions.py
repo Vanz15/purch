@@ -338,9 +338,12 @@ def test_advisor_snapshot_includes_profile_wallets_budgets_spending(chat_env, mo
     monkeypatch.setattr(db_models, "get_user_categories", lambda uid: ["Food"])
     monkeypatch.setattr(db_models, "get_budget", lambda uid, cat, period="monthly": 1000 if cat == "Food" else None)
     monkeypatch.setattr(db_models, "get_month_spent", lambda uid, cat: 850)
-    monkeypatch.setattr(db_models, "query_transactions", lambda uid, **kw: [
-        {"item": "coffee", "amount": 150, "category": "Food", "tx_timestamp": "2026-12-28 09:00:00"}
-    ])
+    # Postgres patch returns a dict wrapper; the snapshot must handle both shapes.
+    monkeypatch.setattr(db_models, "query_transactions", lambda uid, **kw: {
+        "transactions": [{"item": "coffee", "amount": 150, "category": "Food", "tx_timestamp": "2026-12-28 09:00:00"}],
+        "total": 150,
+        "count": 1,
+    })
     monkeypatch.setattr(db_models, "get_recent_transactions", lambda uid, limit=8: [
         {"item": "coffee", "amount": 150, "category": "Food", "tx_timestamp": "2026-12-28 09:00:00"}
     ])

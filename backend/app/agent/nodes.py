@@ -304,9 +304,8 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         )
     except Exception:
         state["response"] = (
-            "Didn't catch that. Try “coffee 150 gcash” or “fries 100 php” to "
-            "log. I also set budgets, check or move wallet money, and empty "
-            "wallets."
+            "Couldn't reach the advisor just now. Try again in a moment — "
+            "or log something like “coffee 150 gcash”."
         )
     return state
 

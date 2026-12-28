@@ -194,6 +194,7 @@ export default function ChatPage() {
   const charged = useRef(false);
   const firstScroll = useRef(true);
   const restored = useRef(false);
+  const cloudOk = useRef(true); // false once the server says chat storage isn't migrated yet
 
   const activeChat = chats.find((c) => c.id === activeId) ?? null;
   const turns = activeChat?.turns ?? [];
@@ -290,7 +291,8 @@ export default function ChatPage() {
         });
       })
       .catch(() => {
-        /* server history not available yet: stay local-only */
+        /* server history not available yet: stay local-only, stop hammering */
+        cloudOk.current = false;
       });
     return () => {
       cancelled = true;
@@ -339,7 +341,7 @@ export default function ChatPage() {
 
   // Debounced push of locally changed chats to the account's server history.
   useEffect(() => {
-    if (!auth.ready || !loaded || !auth.userId) return;
+    if (!auth.ready || !loaded || !auth.userId || !cloudOk.current) return;
     const dirty = chats.filter((c) => c.turns.length > 0 && (!c.syncedAt || c.updatedAt > c.syncedAt));
     if (dirty.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -360,8 +362,9 @@ export default function ChatPage() {
               )
             );
           })
-          .catch(() => {
+          .catch((e: any) => {
             /* offline / table not migrated yet: local copy stays */
+            if (/failed: 503\b/.test(String(e?.message || ""))) cloudOk.current = false;
           });
       }
     }, 650);

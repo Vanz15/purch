@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Purch API", version="010", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="011", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -83,4 +83,13 @@ app.include_router(budgets.router)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "postgres": bootstrap.is_postgres()}
+    llm = "none"
+    model = ""
+    try:
+        from llm.groq_client import CONVERSATION_MODEL, provider_name
+
+        llm = provider_name()
+        model = CONVERSATION_MODEL
+    except Exception:
+        pass
+    return {"status": "ok", "postgres": bootstrap.is_postgres(), "llm": llm, "model": model}

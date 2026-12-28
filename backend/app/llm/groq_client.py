@@ -25,10 +25,19 @@ THINKING_MODEL = _CUSTOM_MODEL or (
     _OPENCODE_DEFAULT_MODEL if _USE_OPENCODE else "openai/gpt-oss-120b"
 )
 CONVERSATION_MODEL = _CUSTOM_MODEL or (
-    _OPENCODE_DEFAULT_MODEL if _USE_OPENCODE else "qwen/qwen3.6-27b"
+    _OPENCODE_DEFAULT_MODEL if _USE_OPENCODE else "llama-3.3-70b-versatile"
 )
 
 _client = None
+
+
+def provider_name() -> str:
+    """Which LLM provider this process will use: opencode | groq | none."""
+    if (os.getenv("OPENCODE_API_KEY") or "").strip():
+        return "opencode"
+    if (os.getenv("GROQ_API_KEY") or "").strip():
+        return "groq"
+    return "none"
 
 
 def has_api_key() -> bool:

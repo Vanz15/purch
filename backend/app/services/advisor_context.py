@@ -15,7 +15,7 @@ from datetime import date
 
 logger = logging.getLogger("purch.advisor")
 
-MAX_SNAPSHOT_CHARS = 2600
+MAX_SNAPSHOT_CHARS = 2200
 
 
 def _peso(value: object) -> str:
@@ -187,9 +187,14 @@ def _spending_lines(user_id: str) -> list[str]:
         out: list[str] = []
         start = date.today().replace(day=1).isoformat()
         try:
-            rows = query_transactions(user_id, start_date=start) or []
+            raw = query_transactions(user_id, start_date=start)
         except Exception:
-            rows = []
+            raw = []
+        # SQLite returns a list of rows; the Postgres patch returns
+        # {"transactions": [...], "total": ..., "count": ...}.
+        if isinstance(raw, dict):
+            raw = raw.get("transactions") or []
+        rows = [r for r in raw if isinstance(r, dict)] if isinstance(raw, list) else []
         total = sum(float(r.get("amount") or 0) for r in rows)
         if rows:
             out.append(

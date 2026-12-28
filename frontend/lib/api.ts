@@ -129,7 +129,9 @@ async function retryFetch<T>(
           throw e;
         }
         const hasStatus = /^API \S+ failed: \d+/.test(msg);
-        const transient = !hasStatus || /failed: (408|500|502|503|504)\b/.test(msg);
+        // A 503 saying storage isn't migrated yet won't fix itself on retry.
+        const storeNotReady = /not ready|migrations/i.test(msg);
+        const transient = !hasStatus || (!storeNotReady && /failed: (408|500|502|503|504)\b/.test(msg));
         if (!transient || i >= maxAttempts - 1) throw e;
         // 0.8s, 1.6s, 3.2s, 6.4s, then 10s caps — rides out a cold-start 502 burst.
         await new Promise((r) => setTimeout(r, Math.min(800 * Math.pow(2, i), 10000)));
