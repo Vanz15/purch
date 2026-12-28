@@ -13,3 +13,13 @@
 - Transaction edits/deletes now reconcile linked wallets through `wallet_backend.revise_transaction_wallet` and `void_transaction_wallet`. Manual `POST /api/transactions` is the same write path as chat (not retried client-side to avoid duplicates).
 - Onboarding is a 5-step wizard (You, Money, Plan, Commitments, Rules); onboarding accounts are managed from Plan → `/wallets` instead of being created in the wizard.
 - Next: 002 grounded advisor context; 003 markets + reminders. Markets tab is not shown yet.
+
+## 2026-12-28 — 002 guided onboarding, personalization, premium Home
+
+- Onboarding is discovery-first (You → Income → Spending → Dues & savings → Goals & risk → Review). No seeded owner values, no universal rules list. Estimates allowed.
+- Profile gains: age, living_with, dependents, income_type, essential_spending, wants_spending, giving_spending, crypto_enabled, fi_age, risk_reaction. Backward compatible: old profiles without discovery fields fall back to category totals; crypto_enabled derived from cap when missing.
+- Crypto is opt-in (default off, cap 0). Rules and coach note from `analyzeProfile()` are derived from the user's own numbers.
+- Hard cap (UI + API): category limits ≤ monthly take-home; categories + debt/bill dues ≤ take-home. Giving commitments are excluded from dues (already counted in giving_spending).
+- Onboarding runs full-screen without the dock; safe-area top padding applied to mobile pages.
+- Home redesigned: brand mark + avatar, date line, serif greeting, dark hero card for left-to-spend, Needs/Wants/Giving row, personalised next-move note, hairline plan rows, recent activity.
+- Backend FastAPI version bumped to "002" as a deploy marker (checked via /openapi.json).

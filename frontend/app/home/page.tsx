@@ -3,17 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bell, ChevronRight, MessageCircle, ReceiptText, Target } from "lucide-react";
 import { api, AnalyticsResponse } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
-import { KIND_LABEL, Profile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
+import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
 
-const KIND_COLOR: Record<string, { bg: string; fg: string }> = {
-  need: { bg: "#e3f4e8", fg: "#167a3a" },
-  want: { bg: "#fff0d9", fg: "#a35a00" },
-  giving: { bg: "#e8e6ff", fg: "#4b3fc0" },
-};
+const KIND_META = {
+  need: { label: "Need", dot: "#b8e6c6" },
+  want: { label: "Want", dot: "#ffd7a3" },
+  giving: { label: "Giving", dot: "#cfc4ff" },
+} as const;
 
 export default function HomePage() {
   const router = useRouter();
@@ -45,8 +44,9 @@ export default function HomePage() {
     if (auth.ready) load();
   }, [auth.ready, load]);
 
-  const derived = useMemo(() => {
+  const view = useMemo(() => {
     if (!profile) return null;
+    const a = analyzeProfile(profile);
     const cats = analytics?.categories || [];
     const byKind = { need: 0, want: 0, giving: 0 };
     for (const c of cats) {
@@ -55,27 +55,20 @@ export default function HomePage() {
     }
     const spent = Number(analytics?.kpi?.total || 0);
     const plan = planTotal(profile);
-    const monthlyCommitments = (profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0);
-    const upcoming = [...(profile.commitments || [])].sort((a, b) => a.due_day - b.due_day)[0];
-    return {
-      spent,
-      plan,
-      left: plan - spent,
-      byKind,
-      recent: analytics?.recent || [],
-      efPct: profile.ef_target > 0 ? Math.min(100, (profile.ef_current / profile.ef_target) * 100) : 0,
-      monthlyCommitments,
-      upcoming,
-      monthLabel: analytics?.month_label || "This month",
-    };
+    const left = plan - spent;
+    const pct = plan > 0 ? Math.min(100, (spent / plan) * 100) : 0;
+    const nextDue = [...(profile.commitments || [])].sort((x, y) => x.due_day - y.due_day)[0];
+    let note = a.priority;
+    if (plan > 0 && spent > plan) {
+      note = `You are ${peso(spent - plan)} over your ${peso(plan)} plan this month. Ease off wants until the month closes.`;
+    }
+    return { a, spent, plan, left, pct, byKind, recent: analytics?.recent || [], nextDue, note, monthLabel: analytics?.month_label || "This month" };
   }, [profile, analytics]);
-
-  const initial = (profile?.display_name || auth.name || "P").trim().charAt(0).toUpperCase() || "P";
 
   if (!auth.ready || loading) {
     return (
       <PageShell active="/home">
-        <div className="m-page pt-24 text-center text-sm text-[color:var(--purch-taupe)]">Loading…</div>
+        <div className="m-page pt-24 text-center font-mono-fragment text-[11px] uppercase tracking-[0.2em] text-[color:var(--purch-taupe)]">Loading</div>
       </PageShell>
     );
   }
@@ -83,13 +76,11 @@ export default function HomePage() {
   if (error) {
     return (
       <PageShell active="/home">
-        <div className="m-page pt-10">
-          <div className="m-card p-5">
+        <div className="m-page pt-8">
+          <div className="rounded-[22px] border border-[#ebebef] bg-white p-5">
             <p className="m-0 text-[15px] font-semibold">Your dashboard could not load.</p>
             <p className="mt-2 text-[13px] leading-relaxed text-[color:var(--purch-muted-ink)]">{error}</p>
-            <p className="mt-1 text-[12px] text-[color:var(--purch-taupe)]">
-              If this is a fresh setup, apply the profile migration in Supabase first.
-            </p>
+            <p className="mt-1 text-[12px] text-[color:var(--purch-taupe)]">If this is a fresh setup, the API or profile storage is not ready yet.</p>
             <button onClick={load} className="m-btn mt-4">Try again</button>
           </div>
         </div>
@@ -97,118 +88,140 @@ export default function HomePage() {
     );
   }
 
-  if (!profile || !derived) return null;
+  if (!profile || !view) return null;
   const firstName = (profile.display_name || auth.name || "there").trim().split(/\s+/)[0];
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const dateLine = new Date().toLocaleDateString("en-PH", { weekday: "long", month: "long", day: "numeric" }).toUpperCase();
+  const initial = (profile.display_name || auth.name || "P").trim().charAt(0).toUpperCase() || "P";
+  const ef = view.a;
 
   return (
     <PageShell active="/home">
       <div className="m-page">
-        {/* Top row: avatar + bell (reference layout) */}
-        <div className="flex items-center justify-between pt-2">
-          <Link href="/plan" aria-label="Plan and settings" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#ececf1] text-[15px] font-semibold text-[color:var(--purch-ink)]">
+        <header className="flex items-center justify-between pt-1">
+          <Link href="/home" className="font-serif-display text-[24px] italic leading-none tracking-tight text-[color:var(--purch-ink)]" style={{ textDecoration: "none" }}>
+            purch.
+          </Link>
+          <Link href="/plan" aria-label="Plan and settings" className="flex h-10 w-10 items-center justify-center rounded-full border border-[#e8e8ee] bg-white font-serif-display text-[17px] text-[color:var(--purch-ink)]" style={{ textDecoration: "none" }}>
             {initial}
           </Link>
-          <Link href="/plan#commitments" aria-label="Upcoming commitments" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#f4f4f6] text-[color:var(--purch-ink)]">
-            <Bell size={19} />
-          </Link>
+        </header>
+
+        <div className="mt-9">
+          <div className="font-mono-fragment text-[10px] uppercase tracking-[0.2em] text-[color:var(--purch-taupe)]">{dateLine}</div>
+          <h1 className="m-0 mt-2 font-serif-display text-[34px] leading-[1.08] tracking-[-0.02em] text-[color:var(--purch-ink)]">
+            {greeting},<br />{firstName}.
+          </h1>
         </div>
 
-        <h1 className="m-greeting mt-7 mb-0">
-          Hi {firstName},
-          <span className="block font-normal text-[#9a9aa3]">how can I help today?</span>
-        </h1>
+        {/* Hero: one number that matters */}
+        <section className="mt-7 rounded-[26px] bg-[#13131f] p-6 text-white">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-mono-fragment text-[10px] uppercase tracking-[0.2em] text-white/50">Left to spend · {view.monthLabel}</span>
+            <span className="font-mono-fragment text-[11px] text-white/50">{view.pct.toFixed(0)}% used</span>
+          </div>
+          <div className={`mt-3 font-mono-fragment text-[42px] font-medium leading-none tracking-[-0.04em] ${view.left < 0 ? "text-[#ffb4a2]" : "text-white"}`}>
+            {view.plan > 0 ? peso(view.left) : "—"}
+          </div>
+          <div className="mt-3 text-[12px] text-white/55">
+            {view.plan > 0 ? `${peso(view.spent)} spent of ${peso(view.plan)} plan` : "Set category limits in Plan to see what is left"}
+          </div>
+          <div className="mt-4 h-[3px] w-full overflow-hidden rounded-full bg-white/15">
+            <div className="h-full rounded-full" style={{ width: `${view.pct}%`, background: view.left < 0 ? "#ff9b85" : "#c7b8ff" }} />
+          </div>
+          <div className="mt-6 grid grid-cols-3 gap-3 border-t border-white/10 pt-4">
+            {(["need", "want", "giving"] as const).map((k) => (
+              <div key={k}>
+                <div className="flex items-center gap-1.5 font-mono-fragment text-[9px] uppercase tracking-[0.18em] text-white/50">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ background: KIND_META[k].dot }} />
+                  {KIND_META[k].label}
+                </div>
+                <div className="mt-1.5 font-mono-fragment text-[15px] text-white/90">{peso(view.byKind[k])}</div>
+              </div>
+            ))}
+          </div>
+        </section>
 
-        {/* This month: the number that matters */}
-        <div className="m-card mt-7 px-5 py-5" style={{ background: "#f4f4f6" }}>
-          <div className="flex items-baseline justify-between">
-            <span className="text-[12px] font-medium uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">Spent · {derived.monthLabel}</span>
-            <span className="text-[12px] text-[color:var(--purch-taupe)]">of {peso(derived.plan)} plan</span>
-          </div>
-          <div className="mt-1 text-[34px] font-semibold leading-tight tracking-tight text-[color:var(--purch-ink)]">{peso(derived.spent)}</div>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-black/10">
-            <div className="h-full rounded-full" style={{ width: `${derived.plan > 0 ? Math.min(100, (derived.spent / derived.plan) * 100) : 0}%`, background: derived.left < 0 ? "#ff3e00" : "var(--purch-accent)" }} />
-          </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[13px]">
-            <span className={derived.left < 0 ? "font-semibold text-[#c2410c]" : "text-[color:var(--purch-muted-ink)]"}>
-              {derived.left < 0 ? `${peso(-derived.left)} over plan` : `${peso(derived.left)} left`}
-            </span>
-            <span className="flex flex-wrap gap-1.5">
-              {(["need", "want", "giving"] as const).map((k) => (
-                <span key={k} className="m-pill" style={{ background: KIND_COLOR[k].bg, color: KIND_COLOR[k].fg }}>
-                  {KIND_LABEL[k]} {peso(derived.byKind[k])}
-                </span>
-              ))}
-            </span>
-          </div>
+        {/* Personalised next move */}
+        <div className="mt-7 border-l-2 border-[color:var(--purch-accent)] pl-4">
+          <div className="font-mono-fragment text-[9px] uppercase tracking-[0.2em] text-[color:var(--purch-taupe)]">Your next move</div>
+          <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[color:var(--purch-ink)]">{view.note}</p>
+          <Link href="/chat" className="mt-2 inline-block text-[12px] font-semibold text-[color:var(--purch-accent)]" style={{ textDecoration: "none" }}>Ask your advisor →</Link>
         </div>
 
-        {/* Featured actions — the reference's "Featured Agents" card */}
-        <div className="m-card mt-5 px-2">
-          <div className="px-3 pb-1 pt-3 text-[15px] font-semibold text-[color:var(--purch-ink)]">Featured</div>
-          <HomeRow href="/log?add=1" icon={<ReceiptText size={18} />} iconBg="#ff7a1a" title="Quick Log" sub="Record an expense in seconds" pill="Ready" pillBg="#ffb38a" pillFg="#7c2d12" />
-          <HomeRow href="/chat" icon={<MessageCircle size={18} />} iconBg="#22a447" title="Ask Advisor" sub="Chat about your spending and plan" pill="Online" pillBg="#a8e6b8" pillFg="#14532d" />
-          <HomeRow href="/plan" icon={<Target size={18} />} iconBg="#2c78fc" title="Plan" sub="Budgets, emergency fund, commitments" pill="Synced" pillBg="#b6d4ff" pillFg="#1e3a8a" />
-        </div>
-
-        {/* EF + commitments */}
-        <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="m-card p-5">
-            <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">Emergency fund</div>
-            <div className="mt-1 text-[22px] font-semibold tracking-tight">{peso(profile.ef_current)}</div>
-            <div className="text-[12px] text-[color:var(--purch-taupe)]">of {peso(profile.ef_target)} target</div>
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-black/10">
-              <div className="h-full rounded-full bg-[#33c758]" style={{ width: `${derived.efPct}%` }} />
+        {/* Plan at a glance */}
+        <section className="mt-8">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="m-0 font-serif-display text-[21px] tracking-tight">Your plan</h2>
+            <Link href="/plan" className="text-[12px] font-medium text-[color:var(--purch-muted-ink)]" style={{ textDecoration: "none" }}>Edit</Link>
+          </div>
+          <div className="rounded-[22px] border border-[#ebebef] bg-white px-5">
+            <div className="border-b border-[#f0f0f3] py-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="text-[14px] font-medium">Emergency fund</span>
+                <span className="font-mono-fragment text-[13px]">{peso(profile.ef_current)} <span className="text-[color:var(--purch-taupe)]">/ {peso(ef.efTarget)}</span></span>
+              </div>
+              <div className="mt-2.5 h-[3px] w-full overflow-hidden rounded-full bg-[#f0f0f3]">
+                <div className="h-full rounded-full bg-[color:var(--purch-ink)]" style={{ width: `${ef.efPct}%` }} />
+              </div>
+              <div className="mt-2 text-[12px] text-[color:var(--purch-taupe)]">
+                {ef.efGap > 0 ? `${peso(ef.efGap)} to go${ef.efMonths ? ` · about ${ef.efMonths} month${ef.efMonths === 1 ? "" : "s"} at your surplus` : ""}` : "Funded — nice work."}
+              </div>
             </div>
-            <div className="mt-1.5 text-[12px] text-[color:var(--purch-muted-ink)]">{profile.ef_target > 0 ? `${derived.efPct.toFixed(0)}% funded` : "Set a target in Plan"}</div>
-          </div>
-          <div className="m-card p-5">
-            <div className="text-[12px] font-medium uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">Commitments / month</div>
-            <div className="mt-1 text-[22px] font-semibold tracking-tight">{peso(derived.monthlyCommitments)}</div>
-            <div className="text-[12px] text-[color:var(--purch-taupe)]">
-              {derived.upcoming ? `Next: ${derived.upcoming.name} on day ${derived.upcoming.due_day}` : "No commitments added"}
+            <div className="flex items-baseline justify-between gap-3 border-b border-[#f0f0f3] py-4">
+              <div>
+                <div className="text-[14px] font-medium">Savings rate</div>
+                <div className="text-[12px] text-[color:var(--purch-taupe)]">{peso(ef.surplus)} surplus of {peso(ef.income)} take-home</div>
+              </div>
+              <span className="font-mono-fragment text-[15px]">{(ef.savingsRate * 100).toFixed(0)}%</span>
             </div>
-            <Link href="/plan#commitments" className="mt-3 inline-flex items-center gap-1 text-[12px] font-semibold text-[color:var(--purch-accent)]">
-              Manage <ChevronRight size={13} />
-            </Link>
+            {(profile.commitments || []).length > 0 && (
+              <div className="flex items-baseline justify-between gap-3 border-b border-[#f0f0f3] py-4">
+                <div>
+                  <div className="text-[14px] font-medium">Dues each month</div>
+                  <div className="text-[12px] text-[color:var(--purch-taupe)]">{view.nextDue ? `Next: ${view.nextDue.name} on day ${view.nextDue.due_day}` : "No commitments added"}</div>
+                </div>
+                <span className="font-mono-fragment text-[15px]">{peso((profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0))}</span>
+              </div>
+            )}
+            {ef.fiYears > 0 && (
+              <div className="flex items-baseline justify-between gap-3 py-4">
+                <div>
+                  <div className="text-[14px] font-medium">Financially free at {profile.fi_age}</div>
+                  <div className="text-[12px] text-[color:var(--purch-taupe)]">{peso(ef.fiProjected)} projected vs {peso(ef.fiTarget)} target (rough, today’s pesos)</div>
+                </div>
+                <span className="font-mono-fragment whitespace-nowrap text-[11px] uppercase tracking-[0.12em] text-[color:var(--purch-muted-ink)]">{ef.fiVerdict}</span>
+              </div>
+            )}
           </div>
-        </div>
+        </section>
 
         {/* Recent */}
-        <div className="m-card mt-5 px-2">
-          <div className="flex items-center justify-between px-3 pb-1 pt-3">
-            <span className="text-[15px] font-semibold text-[color:var(--purch-ink)]">Recent</span>
-            <Link href="/log" className="inline-flex items-center gap-0.5 text-[12px] font-medium text-[color:var(--purch-muted-ink)]">All <ChevronRight size={13} /></Link>
+        <section className="mt-8">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="m-0 font-serif-display text-[21px] tracking-tight">Recent</h2>
+            <Link href="/log" className="text-[12px] font-medium text-[color:var(--purch-muted-ink)]" style={{ textDecoration: "none" }}>All activity</Link>
           </div>
-          {derived.recent.length === 0 ? (
-            <div className="px-3 pb-4 pt-1 text-[13px] text-[color:var(--purch-taupe)]">
-              Nothing logged this month yet. Tap <span className="font-semibold text-[color:var(--purch-ink)]">+</span> or ask in Chat.
-            </div>
-          ) : (
-            derived.recent.map((tx, i) => (
-              <div key={`${tx.item}-${i}`} className="m-row">
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</div>
-                  <div className="text-[12px] text-[color:var(--purch-taupe)]">{tx.category} · {String(tx.tx_timestamp).slice(0, 10)}</div>
+          <div className="rounded-[22px] border border-[#ebebef] bg-white px-5">
+            {view.recent.length === 0 ? (
+              <p className="m-0 py-5 text-[13px] leading-relaxed text-[color:var(--purch-taupe)]">Nothing logged this month yet. Tap the + button to record your first expense.</p>
+            ) : (
+              view.recent.map((tx, i) => (
+                <div key={`${tx.item}-${i}`} className="flex items-baseline justify-between gap-3 border-b border-[#f0f0f3] py-3.5 last:border-0">
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-medium">{tx.item}</div>
+                    <div className="text-[12px] text-[color:var(--purch-taupe)]">{tx.category} · {String(tx.tx_timestamp).slice(5, 10)}</div>
+                  </div>
+                  <div className="whitespace-nowrap font-mono-fragment text-[13px]">{peso(tx.amount, 2)}</div>
                 </div>
-                <div className="text-[14px] font-semibold tabular-nums">{peso(tx.amount, 2)}</div>
-              </div>
-            ))
-          )}
-        </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <p className="mt-6 text-center font-mono-fragment text-[9px] uppercase tracking-[0.18em] text-[color:var(--purch-taupe)]">Personal budgeting tool · not a licensed adviser</p>
       </div>
     </PageShell>
-  );
-}
-
-function HomeRow({ href, icon, iconBg, title, sub, pill, pillBg, pillFg }: { href: string; icon: React.ReactNode; iconBg: string; title: string; sub: string; pill: string; pillBg: string; pillFg: string }) {
-  return (
-    <Link href={href} className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-      <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full text-white" style={{ background: iconBg }}>{icon}</span>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[15px] font-semibold text-[color:var(--purch-ink)]">{title}</span>
-        <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{sub}</span>
-      </span>
-      <span className="m-pill" style={{ background: pillBg, color: pillFg }}>{pill}</span>
-    </Link>
   );
 }

@@ -105,3 +105,35 @@ def test_revise_inflow_keeps_positive_sign(wallet_engine):
         ))
     wallet_backend.revise_transaction_wallet("u@x", 9, 200, 250)
     assert _balance_and_delta(wallet_engine) == (550.0, [250.0])
+
+
+def test_crypto_is_opt_in():
+    off = clean_profile({"monthly_income": 10000, "crypto_cap_pct": 5, "crypto_enabled": False})
+    assert off["crypto_enabled"] is False and off["crypto_cap_pct"] == 0.0
+    on = clean_profile({"monthly_income": 10000, "crypto_enabled": True, "crypto_cap_pct": 5})
+    assert on["crypto_enabled"] is True and on["crypto_cap_pct"] == 5.0
+    with pytest.raises(ValueError):
+        clean_profile({"monthly_income": 10000, "crypto_enabled": True, "crypto_cap_pct": 0})
+
+
+def test_discovery_fields_and_legacy_crypto_default():
+    out = clean_profile({
+        "monthly_income": 18500, "age": 23, "living_with": "parents", "dependents": 0,
+        "essential_spending": 9500, "wants_spending": 3500, "giving_spending": 2000,
+        "ef_current": 30000, "fi_age": 35, "risk_reaction": "hold", "crypto_cap_pct": 5,
+    })
+    assert out["age"] == 23 and out["fi_age"] == 35 and out["risk_reaction"] == "hold"
+    assert out["crypto_enabled"] is True  # legacy payload with cap but no flag
+
+
+def test_plan_caps_cannot_exceed_take_home():
+    base = {"monthly_income": 10000, "categories": [{"name": "Essentials", "kind": "need", "monthly_limit": 9000}]}
+    clean_profile(base)
+    with pytest.raises(ValueError):
+        clean_profile({**base, "categories": [{"name": "Essentials", "kind": "need", "monthly_limit": 10001}]})
+    with pytest.raises(ValueError):
+        clean_profile({**base, "commitments": [{"name": "Loan", "amount": 1500, "due_day": 15, "kind": "debt"}]})
+    # giving commitments do not consume the plan ceiling (already counted in giving spending)
+    clean_profile({**base, "commitments": [{"name": "Family", "amount": 1500, "due_day": 15, "kind": "giving"}]})
+    with pytest.raises(ValueError):
+        clean_profile({**base, "commitments": [{"name": "Loan", "amount": 100, "due_day": 0, "kind": "debt"}]})

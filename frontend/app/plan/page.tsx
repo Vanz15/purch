@@ -8,11 +8,9 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import {
-  Category, CategoryKind, Commitment, CommitmentKind, KINDS, KIND_LABEL, Profile,
-  normalizeProfile, num, peso, planTotal,
+  Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
+  KINDS, KIND_LABEL, Profile, analyzeProfile, normalizeProfile, num, peso, planCapError, planTotal,
 } from "@/lib/profile";
-
-const COMMITMENT_KINDS: CommitmentKind[] = ["debt", "bill", "giving"];
 
 export default function PlanPage() {
   const router = useRouter();
@@ -37,6 +35,9 @@ export default function PlanPage() {
   }, [auth.ready, router]);
 
   const plan = useMemo(() => (profile ? planTotal(profile) : 0), [profile]);
+  const analysis = useMemo(() => (profile ? analyzeProfile(profile) : null), [profile]);
+  const capError = useMemo(() => (profile ? planCapError(profile, profile.categories) : null), [profile]);
+  const dues = analysis?.dues ?? 0;
 
   function patch(p: Partial<Profile>) { setProfile((cur) => (cur ? { ...cur, ...p } : cur)); setSaved(""); }
   function setCategory(i: number, p: Partial<Category>) {
@@ -62,11 +63,22 @@ export default function PlanPage() {
     setSaving(true);
     setError("");
     setSaved("");
+    const [p1, p2] = profile.paydays;
+    if (!(p1 >= 1 && p1 <= 31) || !(p2 >= 1 && p2 <= 31)) { setSaving(false); return setError("Paydays must be days of the month (1–31)."); }
+    const commitments = profile.commitments.filter((c) => c.name.trim().length > 0);
+    for (const c of commitments) {
+      if (!(num(c.amount) > 0)) { setSaving(false); return setError(`Add a monthly amount for “${c.name}”.`); }
+      if (!(c.due_day >= 1 && c.due_day <= 31)) { setSaving(false); return setError(`Pick a due day (1–31) for “${c.name}”.`); }
+    }
+    const capErr = planCapError({ ...profile, commitments }, profile.categories);
+    if (capErr) { setSaving(false); return setError(capErr); }
+    if (profile.crypto_enabled && !(num(profile.crypto_cap_pct) > 0)) { setSaving(false); return setError("Set a crypto cap above 0%, or switch crypto off."); }
     try {
       const cleaned: Profile = {
         ...profile,
         display_name: profile.display_name.trim(),
-        commitments: profile.commitments.filter((c) => c.name.trim().length > 0),
+        commitments,
+        crypto_cap_pct: profile.crypto_enabled ? num(profile.crypto_cap_pct) : 0,
       };
       await api.profile.save(cleaned, true);
       setProfile(cleaned);
@@ -129,8 +141,8 @@ export default function PlanPage() {
             </label>
             {numField("Monthly take-home (₱)", profile.monthly_income, (n) => patch({ monthly_income: n }))}
             <div className="grid grid-cols-2 gap-3">
-              {numField("Payday 1 (day)", profile.paydays[0], (n) => patch({ paydays: [Math.min(31, Math.max(1, Math.round(n) || 1)), profile.paydays[1]] }))}
-              {numField("Payday 2 (day)", profile.paydays[1], (n) => patch({ paydays: [profile.paydays[0], Math.min(31, Math.max(1, Math.round(n) || 1))] }))}
+              {numField("Payday 1 (day of month)", profile.paydays[0], (n) => patch({ paydays: [Math.min(31, Math.max(0, Math.round(n))), profile.paydays[1]] }))}
+              {numField("Payday 2 (day of month)", profile.paydays[1], (n) => patch({ paydays: [profile.paydays[0], Math.min(31, Math.max(0, Math.round(n)))] }))}
             </div>
           </div>
         </section>
@@ -140,15 +152,26 @@ export default function PlanPage() {
           <div className="m-card flex flex-col gap-3 p-4">
             {numField("Emergency fund today (₱)", profile.ef_current, (n) => patch({ ef_current: n }))}
             {numField("Emergency fund target (₱)", profile.ef_target, (n) => patch({ ef_target: n }))}
-            {numField("Crypto cap (% of total money)", profile.crypto_cap_pct, (n) => patch({ crypto_cap_pct: n }))}
+            <div>
+              <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Crypto in my plan</div>
+              <div className="flex gap-2">
+                <button type="button" className="m-chip" data-on={!profile.crypto_enabled} onClick={() => patch({ crypto_enabled: false, crypto_cap_pct: 0 })}>Not in my plan</button>
+                <button type="button" className="m-chip" data-on={profile.crypto_enabled} onClick={() => patch({ crypto_enabled: true, crypto_cap_pct: num(profile.crypto_cap_pct) || 5 })}>Yes, with a cap</button>
+              </div>
+              {profile.crypto_enabled && (
+                <div className="mt-3">
+                  {numField("Crypto cap (% of total money)", profile.crypto_cap_pct, (n) => patch({ crypto_cap_pct: Math.min(100, n) }))}
+                </div>
+              )}
+            </div>
           </div>
         </section>
 
         <section className="mt-6">
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="m-0 text-[15px] font-semibold">Monthly categories</h2>
-            <span className={plan > profile.monthly_income && profile.monthly_income > 0 ? "text-[12px] font-semibold text-[#c2410c]" : "text-[12px] text-[color:var(--purch-taupe)]"}>
-              {peso(plan)} planned{profile.monthly_income > 0 ? ` / ${peso(profile.monthly_income)} income` : ""}
+            <span className={capError ? "text-[12px] font-semibold text-[#c2410c]" : "text-[12px] text-[color:var(--purch-taupe)]"}>
+              {peso(plan)} categories{dues > 0 ? ` + ${peso(dues)} dues` : ""}{profile.monthly_income > 0 ? ` of ${peso(profile.monthly_income)}` : ""}
             </span>
           </div>
           <div className="m-card px-2">
@@ -167,6 +190,7 @@ export default function PlanPage() {
             <input className="m-input" placeholder="New category name" value={newCategory} maxLength={40} onChange={(e) => setNewCategory(e.target.value)} enterKeyHint="done" />
             <button type="button" className="m-btn m-btn-ghost !w-auto px-4" onClick={addCategory}>Add</button>
           </div>
+          {capError && <p className="m-0 mt-2 text-[12px] font-medium text-[#c2410c]">{capError}</p>}
         </section>
 
         <section id="commitments" className="mt-6">
@@ -175,16 +199,28 @@ export default function PlanPage() {
           <div className="flex flex-col gap-3">
             {profile.commitments.map((c, i) => (
               <div key={i} className="m-card p-3">
-                <div className="mb-2 flex items-center gap-2">
-                  <input className="m-input flex-1" placeholder="Name" value={c.name} maxLength={40} onChange={(e) => setCommitment(i, { name: e.target.value })} />
-                  <button type="button" className="px-2 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch({ commitments: profile.commitments.filter((_, idx) => idx !== i) })}>Remove</button>
+                <div className="mb-2 flex items-end gap-2">
+                  <label className="block flex-1">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Name</span>
+                    <input className="m-input" placeholder="e.g. SPayLater, rent" value={c.name} maxLength={40} onChange={(e) => setCommitment(i, { name: e.target.value })} />
+                  </label>
+                  <button type="button" className="mb-2 px-2 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch({ commitments: profile.commitments.filter((_, idx) => idx !== i) })}>Remove</button>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
-                  <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="Amount" value={c.amount === 0 ? "" : c.amount} onChange={(e) => setCommitment(i, { amount: num(e.target.value) })} aria-label="Amount" />
-                  <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="Due day" value={c.due_day} onChange={(e) => setCommitment(i, { due_day: Math.min(31, Math.max(1, Math.round(num(e.target.value)) || 1)) })} aria-label="Due day" />
-                  <select className="m-input" value={c.kind} onChange={(e) => setCommitment(i, { kind: e.target.value as CommitmentKind })} aria-label="Kind">
-                    {COMMITMENT_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
-                  </select>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Monthly (₱)</span>
+                    <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="Amount" value={c.amount === 0 ? "" : c.amount} onChange={(e) => setCommitment(i, { amount: num(e.target.value) })} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Due day (1–31)</span>
+                    <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="Day" value={c.due_day ? c.due_day : ""} onChange={(e) => setCommitment(i, { due_day: Math.min(31, Math.max(0, Math.round(num(e.target.value)))) })} />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Type</span>
+                    <select className="m-input !px-2" value={c.kind} onChange={(e) => setCommitment(i, { kind: e.target.value as CommitmentKind })}>
+                      {COMMITMENT_KINDS.map((k) => <option key={k} value={k}>{COMMITMENT_KIND_LABEL[k]}</option>)}
+                    </select>
+                  </label>
                 </div>
               </div>
             ))}
@@ -193,10 +229,15 @@ export default function PlanPage() {
         </section>
 
         <section className="mt-6">
-          <h2 className="m-0 mb-3 text-[15px] font-semibold">Rules</h2>
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Your rules</h2>
+          <ul className="m-0 mb-3 flex list-none flex-col gap-1.5 p-0">
+            {(analysis?.rules || []).map((r, i) => (
+              <li key={i} className="flex gap-2 rounded-2xl bg-[#f4f4f6] px-4 py-2.5 text-[13px] leading-relaxed"><span className="font-semibold">{i + 1}.</span><span>{r}</span></li>
+            ))}
+          </ul>
           <label className="flex items-start gap-3 rounded-2xl border border-[#e4e4e8] px-4 py-3 text-[13px] leading-relaxed">
             <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[color:var(--purch-accent)]" checked={profile.rules_accepted} onChange={(e) => patch({ rules_accepted: e.target.checked })} />
-            I follow the plan rules: pay yourself first, no new consumer debt, EF only for emergencies, no borrowing to invest, half of windfalls to goals, 7-day wait over ₱2,000, small capped crypto from surplus only.
+            I accept this plan and its rules.
           </label>
         </section>
 

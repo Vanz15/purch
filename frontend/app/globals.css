@@ -311,7 +311,12 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
 .purch-dock-plus:active { transform: scale(0.95); }
 @media (max-width: 639px) {
   .purch-topnav { display: none !important; }
-  .purch-main { padding-top: 20px; }
+  .purch-main { padding-top: calc(20px + env(safe-area-inset-top, 0px)) !important; }
+}
+.m-onboard {
+  padding-top: calc(20px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+  min-height: 100dvh;
 }
 
 /* ---- Mobile-first pages (Home, Onboarding, Log, Plan) ---- */

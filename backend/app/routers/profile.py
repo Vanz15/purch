@@ -23,17 +23,29 @@ router = APIRouter(prefix="/api/profile", tags=["profile"])
 
 CATEGORY_KINDS = ("need", "want", "giving")
 COMMITMENT_KINDS = ("debt", "bill", "giving")
+RISK_REACTIONS = ("", "hold", "sell_some", "sell_all", "not_invested")
 MAX_ITEMS = 40
+TOLERANCE = 0.005
 
 DEFAULT_PROFILE: dict = {
     "display_name": "",
     "currency": "PHP",
     "timezone": "Asia/Manila",
+    "age": 0,
+    "living_with": "",
+    "dependents": 0,
+    "income_type": "",
     "monthly_income": 0.0,
     "paydays": [15, 30],
+    "essential_spending": 0.0,
+    "wants_spending": 0.0,
+    "giving_spending": 0.0,
     "ef_current": 0.0,
     "ef_target": 0.0,
-    "crypto_cap_pct": 5.0,
+    "crypto_enabled": False,
+    "crypto_cap_pct": 0.0,
+    "fi_age": 0,
+    "risk_reaction": "",
     "rules_accepted": False,
     "categories": [],
     "commitments": [],
@@ -56,11 +68,24 @@ def _number(value: object, field: str, *, minimum: float = 0.0, maximum: float |
     return round(n, 2)
 
 
+def _int(value: object, field: str, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool) or value is None:
+        value = 0
+    try:
+        n = float(str(value).strip()) if isinstance(value, str) else float(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{field} must be a whole number")
+    if n != n or int(n) != n or not minimum <= int(n) <= maximum:
+        raise ValueError(f"{field} must be a whole number between {minimum} and {maximum}")
+    return int(n)
+
+
 def _text(value: object, field: str, max_len: int) -> str:
+    if value is None:
+        return ""
     if not isinstance(value, str):
         raise ValueError(f"{field} must be text")
-    cleaned = " ".join(value.split())[:max_len]
-    return cleaned
+    return " ".join(value.split())[:max_len]
 
 
 def _paydays(value: object) -> list[int]:
@@ -93,12 +118,27 @@ def clean_profile(payload: object) -> dict:
     except (ZoneInfoNotFoundError, ValueError):
         tz = "Asia/Manila"
     out["timezone"] = tz
+    out["age"] = _int(payload.get("age", 0), "age", 0, 120)
+    out["living_with"] = _text(payload.get("living_with", ""), "living_with", 30)
+    out["dependents"] = _int(payload.get("dependents", 0), "dependents", 0, 20)
+    out["income_type"] = _text(payload.get("income_type", ""), "income_type", 30)
     out["monthly_income"] = _number(payload.get("monthly_income", 0), "monthly_income")
     out["paydays"] = _paydays(payload.get("paydays"))
+    out["essential_spending"] = _number(payload.get("essential_spending", 0), "essential_spending")
+    out["wants_spending"] = _number(payload.get("wants_spending", 0), "wants_spending")
+    out["giving_spending"] = _number(payload.get("giving_spending", 0), "giving_spending")
     out["ef_current"] = _number(payload.get("ef_current", 0), "ef_current")
     out["ef_target"] = _number(payload.get("ef_target", 0), "ef_target")
-    out["crypto_cap_pct"] = _number(payload.get("crypto_cap_pct", 5), "crypto_cap_pct", maximum=100)
+    out["fi_age"] = _int(payload.get("fi_age", 0), "fi_age", 0, 120)
+    risk = _text(payload.get("risk_reaction", ""), "risk_reaction", 20).lower()
+    out["risk_reaction"] = risk if risk in RISK_REACTIONS else ""
     out["rules_accepted"] = bool(payload.get("rules_accepted", False))
+
+    # Crypto is opt-in. Legacy payloads without crypto_enabled count as enabled when they set a cap.
+    cap_value = _number(payload.get("crypto_cap_pct", 0), "crypto_cap_pct", maximum=100)
+    enabled = bool(payload.get("crypto_enabled")) if "crypto_enabled" in payload else cap_value > 0
+    out["crypto_enabled"] = enabled
+    out["crypto_cap_pct"] = cap_value if enabled else 0.0
 
     categories = payload.get("categories") or []
     if not isinstance(categories, list) or len(categories) > MAX_ITEMS:
@@ -137,9 +177,7 @@ def clean_profile(payload: object) -> dict:
         kind = str(item.get("kind", "debt")).strip().lower()
         if kind not in COMMITMENT_KINDS:
             raise ValueError(f"commitments[{i}].kind must be debt, bill or giving")
-        due_day = item.get("due_day", 1)
-        if isinstance(due_day, bool) or not isinstance(due_day, (int, float)) or int(due_day) != due_day or not 1 <= int(due_day) <= 31:
-            raise ValueError(f"commitments[{i}].due_day must be a whole number 1-31")
+        due_day = _int(item.get("due_day", 0), f"commitments[{i}].due_day", 1, 31)
         end_date = item.get("end_date") or None
         if end_date is not None:
             try:
@@ -149,11 +187,30 @@ def clean_profile(payload: object) -> dict:
         clean_commitments.append({
             "name": name,
             "amount": _number(item.get("amount", 0), f"commitments[{i}].amount"),
-            "due_day": int(due_day),
+            "due_day": due_day,
             "kind": kind,
             "end_date": end_date,
         })
     out["commitments"] = clean_commitments
+
+    if not out["crypto_enabled"]:
+        out["crypto_cap_pct"] = 0.0
+    elif out["crypto_cap_pct"] <= 0:
+        raise ValueError("crypto_cap_pct must be greater than 0 when crypto is enabled")
+
+    # Plan limits can never exceed take-home pay; debt/bill dues share the same ceiling.
+    income = out["monthly_income"]
+    if income > 0:
+        cat_total = sum(c["monthly_limit"] for c in clean_categories)
+        dues = sum(c["amount"] for c in clean_commitments if c["kind"] in ("debt", "bill"))
+        if cat_total > income + TOLERANCE:
+            raise ValueError(
+                f"Category limits ({cat_total:.2f}) cannot exceed monthly take-home pay ({income:.2f})."
+            )
+        if cat_total + dues > income + TOLERANCE:
+            raise ValueError(
+                f"Category limits plus debt/bill dues ({cat_total + dues:.2f}) cannot exceed monthly take-home pay ({income:.2f})."
+            )
     return out
 
 
@@ -161,6 +218,8 @@ def _merge_defaults(stored: object) -> dict:
     merged = dict(DEFAULT_PROFILE)
     if isinstance(stored, dict):
         merged.update(stored)
+        if "crypto_enabled" not in stored:
+            merged["crypto_enabled"] = float(merged.get("crypto_cap_pct") or 0) > 0
     return merged
 
 
