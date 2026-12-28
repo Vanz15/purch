@@ -30,3 +30,11 @@
 - shadcn tokens (`--background`, `--foreground`, `--muted`, `--border`, `--ring`, `--chart-1..5`) + `@theme inline` added to globals.css.
 - Home now includes: SpendingRing (categories vs budget, drill into top items loaded per open from transactions API), BalanceMeter (take-home vs spent + dues), StreakChain (daily check-in, stored in `profile.checkins`).
 - Profile accepts `checkins` (validated, sorted, max 400). FastAPI version marker 004.
+
+## 2026-12-28 — 005 Composer, what-if split, account cards, chat + wallets redesign
+
+- Chat rewritten: Inter thread, suggestion chips, wallet-pick chips, tone selector, clear, and Hairline `Textarea` composer (grows to 6 rows, Cmd/Ctrl+Enter submits) with send action. Chat writes clear the client read cache so Home/Log reflect them.
+- Plan gains "What-if salary split": Hairline `RatioBalancer` with Needs/Wants/Savings/Giving; drag to explore ratios, peso amounts from take-home; not persisted.
+- Accounts (`/wallets`) redesigned: net worth strip, grouped hairline lists, add/edit/archive/restore/delete sheet, and original `WalletCardStack` fan-out cards (inspired by prav.in Wallet Stack; no paid code/licence used).
+- Home: SpendingRing now shows legend + category label for single-category months; profile icon is a UserRound glyph; StreakChain colors are purple (#5b4bc4 → #a78bfa).
+- Log: each row shows date + time; header shows "Last updated <time>".

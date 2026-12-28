@@ -10,12 +10,20 @@ import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizePr
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
 
+/** "2026-12-28 21:05" → "Dec 28, 9:05 PM" */
+function fmtWhen(ts: string): string {
+  const d = new Date(String(ts).replace(" ", "T"));
+  if (Number.isNaN(d.getTime())) return String(ts);
+  return d.toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 export default function LogPage() {
   const router = useRouter();
   const auth = useAuthGuard();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [txs, setTxs] = useState<TransactionRow[]>([]);
   const [wallets, setWallets] = useState<WalletRow[]>([]);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -35,6 +43,7 @@ export default function LogPage() {
     const [t, w] = await Promise.all([api.transactions.list({ limit: 200 }), api.wallets.list(false)]);
     setTxs(t.transactions || []);
     setWallets(w.wallets || []);
+    setUpdatedAt(new Date());
   }, []);
 
   const load = useCallback(async () => {
@@ -163,6 +172,9 @@ export default function LogPage() {
           <div>
             <div className="text-[12px] font-medium uppercase tracking-[0.1em] text-[color:var(--purch-taupe)]">Everything you logged</div>
             <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Log</h1>
+            <div className="mt-1 text-[13px] text-[#63636f]">
+              {updatedAt ? `Last updated ${updatedAt.toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" })}` : "Updating…"}
+            </div>
           </div>
           <button type="button" onClick={openAdd} className="rounded-full bg-[color:var(--purch-ink)] px-4 py-2 text-[13px] font-semibold text-white">+ Add</button>
         </div>
@@ -179,7 +191,7 @@ export default function LogPage() {
               <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
-                  <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{tx.category}{tx.wallet ? ` · ${tx.wallet}` : ""} · {String(tx.tx_timestamp).slice(0, 10)}</span>
+                  <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">{tx.category}{tx.wallet ? ` · ${tx.wallet}` : ""} · {fmtWhen(tx.tx_timestamp)}</span>
                 </span>
                 <span className="text-[14px] font-semibold tabular-nums">{peso(tx.amount, 2)}</span>
               </button>

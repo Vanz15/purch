@@ -183,6 +183,10 @@ function invalidateRead(...prefixes: string[]) {
   }
 }
 
+export function invalidateClientCache() {
+  readCache.clear();
+}
+
 function after<T>(promise: Promise<T>, ...prefixes: string[]): Promise<T> {
   return promise.then((res) => {
     invalidateRead(...prefixes);

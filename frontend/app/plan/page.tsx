@@ -7,16 +7,25 @@ import { api } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
+import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-balancer";
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
   HIGH_RISK_INVESTMENTS, INVESTMENT_OPTIONS, IncomeSource, KINDS, KIND_LABEL, Profile, analyzeProfile,
   incomeTotal, normalizeProfile, num, peso, planCapError, planTotal, withIncomeSources,
 } from "@/lib/profile";
 
+const WHAT_IF_SEGMENTS: RatioSegment[] = [
+  { id: "needs", label: "Needs", ratio: 50 },
+  { id: "wants", label: "Wants", ratio: 20 },
+  { id: "savings", label: "Savings", ratio: 20 },
+  { id: "giving", label: "Giving", ratio: 10 },
+];
+
 export default function PlanPage() {
   const router = useRouter();
   const auth = useAuthGuard();
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [whatIf, setWhatIf] = useState<number[]>([50, 20, 20, 10]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -195,6 +204,27 @@ export default function PlanPage() {
               <span className="text-[color:var(--purch-muted-ink)]">Total take-home</span>
               <span className="font-semibold">{peso(incomeTotal(profile.income_sources))} / month</span>
             </div>
+          </div>
+        </section>
+
+        <section className="mt-6">
+          <h2 className="m-0 mb-1.5 text-[15px] font-semibold">What-if salary split</h2>
+          <p className="m-0 mb-3 text-[13px] leading-relaxed text-[color:var(--purch-muted-ink)]">Drag the dividers to test a different split of your take-home. Nothing is saved — just planning.</p>
+          <div className="m-card p-4">
+            <RatioBalancer
+              label="Share of take-home"
+              segments={WHAT_IF_SEGMENTS.map((s, i) => ({ ...s, ratio: whatIf[i] }))}
+              onValueCommit={setWhatIf}
+            />
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              {WHAT_IF_SEGMENTS.map((s, i) => (
+                <div key={s.id} className="flex items-baseline justify-between rounded-xl bg-white px-3 py-2 text-[13px]">
+                  <span className="text-[#5f5f6e]">{s.label} <span className="tabular-nums">{whatIf[i]}%</span></span>
+                  <span className="font-semibold tabular-nums">{peso((num(profile.monthly_income) * whatIf[i]) / 100)}</span>
+                </div>
+              ))}
+            </div>
+            {num(profile.monthly_income) <= 0 && <p className="m-0 mt-2 text-[12px] text-[color:var(--purch-taupe)]">Add income sources above to see peso amounts.</p>}
           </div>
         </section>
 

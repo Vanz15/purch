@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { UserRound } from "lucide-react";
 import { api, AnalyticsResponse } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
@@ -180,7 +181,6 @@ export default function HomePage() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const dateLine = new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" });
-  const initial = (profile.display_name || auth.name || "P").trim().charAt(0).toUpperCase() || "P";
   const ef = view.a;
   const duesAll = (profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0);
 
@@ -188,8 +188,8 @@ export default function HomePage() {
     <PageShell active="/home">
       <div className="m-page">
         <header className="flex items-center justify-between">
-          <Link href="/plan" aria-label="Plan and settings" className="flex h-11 w-11 items-center justify-center rounded-full bg-[#181925] text-[16px] font-semibold text-white" style={{ textDecoration: "none" }}>
-            {initial}
+          <Link href="/plan" aria-label="Plan and settings" className="flex h-11 w-11 items-center justify-center rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[#2a2a35]" style={{ textDecoration: "none" }}>
+            <UserRound size={21} strokeWidth={1.9} />
           </Link>
           <span className="text-[13px] font-medium text-[#63636f]">{dateLine}</span>
         </header>
@@ -246,11 +246,12 @@ export default function HomePage() {
             <div className="flex justify-center rounded-2xl border border-[#e8e8ee] bg-white py-6">
               <SpendingRing
                 data={ringData}
-                label={`Spent in ${view.monthLabel}`}
+                label={ringData.length === 1 ? `${ringData[0].label} · ${view.monthLabel}` : `Spent in ${view.monthLabel}`}
                 format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
                 locales="en-PH"
                 size={272}
                 thickness={44}
+                legend
                 open={openCat}
                 onOpenChange={setOpenCat}
               />
@@ -328,6 +329,7 @@ export default function HomePage() {
             date={todayStr}
             title="Daily money check-in"
             actionLabel="Check in today"
+            colors={["#5b4bc4", "#a78bfa"]}
             onCompleteToday={completeToday}
           />
         </section>

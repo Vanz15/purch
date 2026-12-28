@@ -1,218 +1,92 @@
 "use client";
 
-import { useEffect, useState, useCallback, useRef } from "react";
-import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
-import { api, ChatMessage, ChatResponse, WalletRow } from "@/lib/api";
-import {
-  PageShell,
-  primaryButton,
-  outlineButton,
-  eyebrow,
-  useToast,
-} from "@/lib/ui";
-import { PerforatedEdge, ReceiptHeader } from "@/lib/receipt";
-import { AlertTriangle, Send, Trash2 } from "lucide-react";
-import { isGuest, ensureGuest } from "@/lib/guest";
-import { BudgetStatusCard } from "@/components/BudgetStatusCard";
-import { MonthlySpendingCard } from "@/components/MonthlySpendingCard";
-import { WalletStack } from "@/components/WalletStrip";
-import { TransactionHistoryCard } from "@/components/TransactionHistoryCard";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Send, Trash2 } from "lucide-react";
+import { api, ChatMessage, ChatResponse, WalletRow, invalidateClientCache } from "@/lib/api";
+import { useAuthGuard } from "@/lib/useAuth";
+import { PageShell } from "@/lib/ui";
+import { Textarea } from "@/components/hairline/textarea";
 
-const PROMPT_CHIPS = [
-  "milk tea 85 Gcash",
-  "set food budget to 3000",
-  "how much did I spend this week?",
-  "add 500 to my savings",
-  "what's my total balance?",
+const CHAT_KEY = "purch:chat:v2";
+const TONES = ["neutral", "bestie", "sarcastic"] as const;
+const CHIPS = [
+  "Coffee 150 gcash",
+  "How much did I spend this week?",
+  "Set food budget to 3000",
+  "What's my total balance?",
 ];
 
-const TONE_OPTIONS = ["neutral", "bestie", "sarcastic"] as const;
-
-function ReceiptLine({ children }: { children: React.ReactNode }) {
-  return <div className="purch-receipt-line">{children}</div>;
-}
-
-// Persist the chat across page navigation (SPA route changes unmount/remount
-// the page, which would otherwise wipe the thread). sessionStorage is per-tab,
-// so a fresh tab starts clean — which is the behaviour we want.
-const CHAT_KEY = "purch:chat:v1";
-type ChatPersist = {
+type Persist = {
   messages: ChatMessage[];
-  pendingWallet: Record<string, any> | null;
-  walletChoices: any[];
+  pendingWallet: Record<string, unknown> | null;
+  walletChoices: WalletRow[];
   awaitingWallet: boolean;
 };
-function saveChat(s: ChatPersist) {
+
+function saveChat(s: Persist) {
   try {
     sessionStorage.setItem(CHAT_KEY, JSON.stringify(s));
   } catch {
-    /* ignore quota / serialization errors */
+    /* quota */
   }
 }
-function loadChat(): ChatPersist | null {
+function loadChat(): Persist | null {
   try {
     const raw = sessionStorage.getItem(CHAT_KEY);
-    return raw ? (JSON.parse(raw) as ChatPersist) : null;
+    return raw ? (JSON.parse(raw) as Persist) : null;
   } catch {
     return null;
   }
 }
-function groupOf(wt: string): "Debit" | "Lent" | "Borrowed" {
-  if (wt === "Lent") return "Lent";
-  if (wt === "Borrowed" || wt === "Debt") return "Borrowed";
-  return "Debit";
+function isDebit(type: string) {
+  return type !== "Lent" && type !== "Borrowed" && type !== "Debt";
+}
+function timeNow() {
+  return new Date().toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" });
 }
 
 export default function ChatPage() {
-  const router = useRouter();
-  const [ready, setReady] = useState(false);
-  const [authed, setAuthed] = useState(false);
+  const auth = useAuthGuard();
   const [messages, setMessages] = useState<ChatMessage[]>(() => loadChat()?.messages ?? []);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const { push: toastPush } = useToast();
-  const [pendingWallet, setPendingWallet] = useState<Record<string, any> | null>(
-    () => loadChat()?.pendingWallet ?? null
-  );
-  const [walletChoices, setWalletChoices] = useState<any[]>(
-    () => loadChat()?.walletChoices ?? []
-  );
-  const [awaitingWallet, setAwaitingWallet] = useState<boolean>(
-    () => loadChat()?.awaitingWallet ?? false
-  );
-  // Debit wallets available — fetched so we only force "pick a wallet" when at
-  // least one Debit wallet exists. With none, the chat defaults to cash.
+  const [pendingWallet, setPendingWallet] = useState<Record<string, unknown> | null>(() => loadChat()?.pendingWallet ?? null);
+  const [walletChoices, setWalletChoices] = useState<WalletRow[]>(() => loadChat()?.walletChoices ?? []);
+  const [awaitingWallet, setAwaitingWallet] = useState<boolean>(() => loadChat()?.awaitingWallet ?? false);
   const [hasDebitWallets, setHasDebitWallets] = useState(false);
-  const [walletCheckLoading, setWalletCheckLoading] = useState(false);
-  const endRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  // Typewriter for greeting
-  const [greetingText, setGreetingText] = useState("");
-
-
-  // Tone — loaded from backend, persisted per-user
   const [tone, setTone] = useState<string>("neutral");
-  const [userName, setUserName] = useState("");
-  const [greetingDone, setGreetingDone] = useState(false);
-  const greetingFull = `Hey, ${userName || "there"}! I'm Purch.`;
+  const [firstName, setFirstName] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const charged = useRef(false);
 
+  // One-time per session: tone, wallet gate, display name.
   useEffect(() => {
-    const supabase = createClient();
-    // Listen for auth state changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, session) => {
-        if (session?.user) {
-          setAuthed(true);
-          const name = (session.user.user_metadata?.full_name as string) || (session.user.user_metadata?.name as string) || session.user.email || "";
-          setUserName(name.split(" ")[0] || "there");
-        } else if (isGuest()) {
-          ensureGuest();
-          setAuthed(true);
-          const raw = localStorage.getItem("purch_guest_id") || "";
-          const short = raw.replace("guest-", "").slice(0, 4);
-          setUserName(`Guest${short}`);
-        } else {
-          setAuthed(false);
-        }
-        setReady(true);
-      }
-    );
-
-    // Also check immediately
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
-        setAuthed(true);
-        const name = (data.session.user.user_metadata?.full_name as string) || (data.session.user.user_metadata?.name as string) || data.session.user.email || "";
-        setUserName(name.split(" ")[0] || "there");
-      } else if (isGuest()) {
-        ensureGuest();
-        setAuthed(true);
-        const raw = localStorage.getItem("purch_guest_id") || "";
-        const short = raw.replace("guest-", "").slice(0, 4);
-        setUserName(`Guest${short}`);
-      } else {
-        setAuthed(false);
-      }
-      setReady(true);
-    });
-
-    return () => subscription.unsubscribe();
-  }, []);
-
-  // Load tone from backend
-  useEffect(() => {
-    if (!authed) return;
-    api.tone.get().then((t) => {
-      if (t?.tone) setTone(t.tone);
+    if (!auth.ready || charged.current) return;
+    charged.current = true;
+    setFirstName((auth.name || "").split(" ")[0] || "there");
+    api.profile.get().then((p) => {
+      if (p.profile.display_name) setFirstName(p.profile.display_name.trim().split(/\s+/)[0]);
     }).catch(() => {});
-  }, [authed]);
+    api.tone.get().then((t) => { if (t?.tone) setTone(t.tone); }).catch(() => {});
+    api.wallets.list(true).then((w) => {
+      setHasDebitWallets((w.wallets || []).some((x: WalletRow) => !x.is_archived && isDebit(x.wallet_type)));
+    }).catch(() => {});
+  }, [auth.ready, auth.name]);
 
-  // Bidirectional scroll reveal for dashboard cards
   useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-          } else {
-            entry.target.classList.remove("is-visible");
-          }
-        });
-      },
-      { threshold: 0.1 }
-    );
-    const timer = setTimeout(() => {
-      document.querySelectorAll(".purch-reveal").forEach((el) => observer.observe(el));
-    }, 200);
-    return () => { observer.disconnect(); clearTimeout(timer); };
-  }, [authed]);
+    if (!auth.ready) return;
+    saveChat({ messages, pendingWallet, walletChoices, awaitingWallet });
+  }, [messages, pendingWallet, walletChoices, awaitingWallet, auth.ready]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, busy]);
 
   async function changeTone(t: string) {
     setTone(t);
-    try {
-      await api.tone.set(t);
-    } catch {
-      /* ignore */
-    }
+    api.tone.set(t).catch(() => {});
   }
-
-  // Check whether any Debit wallets exist (drives the "pick a wallet" gate).
-  useEffect(() => {
-    if (!authed) return;
-    let cancelled = false;
-    setWalletCheckLoading(true);
-    api.wallets
-      .list(true)
-      .then((w) => {
-        if (cancelled) return;
-        const has = (w.wallets || []).some(
-          (x: WalletRow) => !x.is_archived && groupOf(x.wallet_type) === "Debit"
-        );
-        setHasDebitWallets(has);
-      })
-      .catch(() => {})
-      .finally(() => !cancelled && setWalletCheckLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [authed]);
-
-  // Persist the thread on every change so navigating away and back keeps it.
-  useEffect(() => {
-    if (!ready) return;
-    saveChat({ messages, pendingWallet, walletChoices, awaitingWallet });
-  }, [messages, pendingWallet, walletChoices, awaitingWallet, ready]);
-
-  // Surfaced notifications: only errors appear as a
-  // global toast (top-right, slides in from the right) so the user is
-  // notified immediately even when scrolled to the bottom on mobile.
-  // Depends only on [error] — toastPush is stable, so this won't loop.
-  useEffect(() => {
-    if (error) toastPush(error, "danger");
-  }, [error, toastPush]);
 
   function clearChat() {
     setMessages([]);
@@ -221,358 +95,166 @@ export default function ChatPage() {
     setWalletChoices([]);
     setAwaitingWallet(false);
     setError("");
-    try {
-      sessionStorage.removeItem(CHAT_KEY);
-    } catch {
-      /* ignore */
-    }
+    try { sessionStorage.removeItem(CHAT_KEY); } catch { /* ignore */ }
   }
 
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, busy]);
-
-  const send = useCallback(
-    async (text?: string) => {
-      const value = (text ?? draft).trim();
-      if (!value || busy || awaitingWallet) return;
-      setBusy(true);
-      setError("");
-      setDraft("");
-      const userMsg: ChatMessage = {
-        role: "user",
-        text: value,
-        meta: "",
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        alert: "",
-      };
-      setMessages((m) => [...m, userMsg]);
-      try {
-        const requestId =
-          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        const res = await api.chat.send({
-          message: value,
-          history: messages.slice(-6).map((m) => ({
-            role: m.role === "user" ? "user" : "assistant",
-            content: m.text,
-          })),
-          client_request_id: requestId,
-          pending_wallet: pendingWallet,
-          wallet_choices: walletChoices,
-          awaiting_wallet: awaitingWallet,
-          require_wallet: hasDebitWallets,
-        }) as ChatResponse;
-        setMessages((m) => [
-          ...m,
-          {
-            role: "assistant",
-            text: res.response || "",
-            meta: res.meta,
-            time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-            alert: res.alert as any,
-          },
-        ]);
-        setPendingWallet(res.pending_wallet);
-        setWalletChoices(res.wallet_choices || []);
-        setAwaitingWallet(res.awaiting_wallet || false);
-        window.dispatchEvent(new Event("purch:refresh-sidebar")); // refresh sidebar live
-      } catch (e: any) {
-        if (e.message === "AUTH_REQUIRED") {
-          setError("Please sign in (Google or email) to save your data. Guest mode can't reach the backend yet.");
-        } else {
-          setError(e.message || "Request failed.");
-        }
-      } finally {
-        setBusy(false);
-      }
-    },
-    [draft, busy, awaitingWallet, pendingWallet, walletChoices, messages]
-  );
+  const send = useCallback(async (text?: string) => {
+    const value = (text ?? draft).trim();
+    if (!value || busy || awaitingWallet) return;
+    setBusy(true);
+    setError("");
+    setDraft("");
+    setMessages((m) => [...m, { role: "user", text: value, time: timeNow() }]);
+    try {
+      const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const res = await api.chat.send({
+        message: value,
+        history: messages.slice(-6).map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text })),
+        client_request_id: requestId,
+        pending_wallet: pendingWallet,
+        wallet_choices: walletChoices,
+        awaiting_wallet: awaitingWallet,
+        require_wallet: hasDebitWallets,
+      }) as ChatResponse;
+      setMessages((m) => [...m, { role: "assistant", text: res.response || res.message || "", meta: res.meta, time: timeNow(), alert: res.alert as never }]);
+      setPendingWallet((res.pending_wallet as Record<string, unknown> | null) ?? null);
+      setWalletChoices(res.wallet_choices || []);
+      setAwaitingWallet(!!res.awaiting_wallet);
+      invalidateClientCache();
+    } catch (e: any) {
+      const msg = e?.message === "AUTH_REQUIRED" ? "Session expired — please sign in again." : (e?.message || "Request failed. Try again.");
+      setError(String(msg).replace(/^API \/api\/chat failed: \d+:\s*/, ""));
+    } finally {
+      setBusy(false);
+    }
+  }, [draft, busy, awaitingWallet, pendingWallet, walletChoices, messages, hasDebitWallets]);
 
   async function chooseWallet(id: number) {
-    if (!pendingWallet) return;
+    if (!pendingWallet || busy) return;
     setBusy(true);
+    setError("");
     try {
-      const res = await api.chat.chooseWallet({
-        wallet_id: id,
-        pending_wallet: pendingWallet,
-      }) as ChatResponse;
-      setMessages((m) => [
-        ...m,
-        {
-          role: "assistant",
-          text: res.response || "",
-          meta: "",
-          time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          alert: res.alert as any,
-        },
-      ]);
-      setPendingWallet(null);
-      setWalletChoices([]);
-      setAwaitingWallet(false);
-      window.dispatchEvent(new Event("purch:refresh-sidebar"));
+      const res = await api.chat.chooseWallet({ wallet_id: id, pending_wallet: pendingWallet }) as ChatResponse;
+      setMessages((m) => [...m, { role: "assistant", text: res.response || res.message || "", meta: res.meta, time: timeNow(), alert: res.alert as never }]);
+      setPendingWallet((res.pending_wallet as Record<string, unknown> | null) ?? null);
+      setWalletChoices(res.wallet_choices || []);
+      setAwaitingWallet(!!res.awaiting_wallet);
+      invalidateClientCache();
     } catch (e: any) {
-      setError(e.message || "Wallet choice failed.");
+      setError(String(e?.message || "Could not pick that account.").replace(/^API \/api\/chat\/choose-wallet failed: \d+:\s*/, ""));
     } finally {
       setBusy(false);
     }
   }
 
-  const hasStarted = messages.length > 0;
-
-  // Typewriter for greeting
-  useEffect(() => {
-    if (hasStarted) return;
-    let idx = 0;
-    const timer = setInterval(() => {
-      idx++;
-      setGreetingText(greetingFull.slice(0, idx));
-      if (idx >= greetingFull.length) {
-        clearInterval(timer);
-        setGreetingDone(true);
-      }
-    }, 30);
-    return () => clearInterval(timer);
-  }, [hasStarted, greetingFull]);
-
-  if (!ready) {
-    return (
-      <main className="min-h-screen flex items-center justify-center text-[color:var(--purch-taupe)]">
-        Loading…
-      </main>
-    );
-  }
-
-  if (!authed) {
+  if (!auth.ready) {
     return (
       <PageShell active="/chat">
-        <div className="mx-auto max-w-[640px]">
-          <div
-            className="rounded-lg p-8 text-center"
-            style={{ background: "var(--purch-paper)", boxShadow: "var(--purch-shadow-sm)" }}
-          >
-            <h3 className="font-sans font-semibold text-2xl mt-0 mb-3 m-0">
-              Sign in to start chatting.
-            </h3>
-            <p className="text-[color:var(--purch-taupe)] text-[15px] leading-relaxed mb-6 max-w-md mx-auto">
-              Purch keeps every purchase, budget, and tone tied to your account.
-              Sign in with Google or email to continue.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <a href="/auth/login" className={primaryButton}>
-                Sign in
-              </a>
-            </div>
-          </div>
-        </div>
+        <div className="m-page pt-24 text-center text-[13px] text-[#63636f]">Loading…</div>
       </PageShell>
     );
   }
 
   return (
-    <PageShell active="/chat" >
-      <div className="mx-auto max-w-[1400px]">
-        <div className="grid grid-cols-1 xl:grid-cols-[1fr_380px] gap-5">
-          {/* LEFT COLUMN — dashboard cards, scrollable on desktop */}
-          <div className="flex flex-col gap-5">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5" style={{ gridAutoRows: "1fr" }}>
-              <div className="purch-reveal"><BudgetStatusCard /></div>
-              <div className="purch-reveal delay-100"><MonthlySpendingCard /></div>
-            </div>
-            <div className="purch-reveal delay-200"><TransactionHistoryCard /></div>
+    <PageShell active="/chat">
+      <div className="m-page flex min-h-[calc(100dvh-230px)] flex-col">
+        <header className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="m-0 text-[28px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Advisor</h1>
+            <p className="m-0 mt-1 text-[13px] text-[#63636f]">Ask about your money, or log an expense in plain words.</p>
           </div>
-
-          {/* RIGHT COLUMN — wallet stack + chat receipt */}
-      <div className="flex flex-col gap-5 xl:max-w-[380px] w-full order-first xl:order-none">
-            <WalletStack />
-
-        {/* The whole chat lives inside one receipt: header -> body (greeting OR thread) -> composer -> perforated edge */}
-        <div
-          className="rounded-2xl overflow-hidden"
-          style={{ background: "var(--purch-paper)", boxShadow: "var(--purch-shadow-sm)" }}
-        >
-          <div className="flex items-center justify-between px-5 pt-3">
-            <h2 className="font-sans font-semibold text-[13px] text-[color:var(--purch-muted-ink)]">
-              Assistant
-            </h2>
-            <button
-              onClick={clearChat}
-              disabled={!hasStarted}
-              className="p-1.5 rounded-lg disabled:opacity-30 transition-opacity hover:bg-gray-100"
-              style={{ color: "#000000" }}
+          <div className="flex items-center gap-2">
+            <select
+              aria-label="Reply style"
+              value={tone}
+              onChange={(e) => changeTone(e.target.value)}
+              className="rounded-full border border-[#e8e8ee] bg-white px-3 py-2 text-[13px] font-medium text-[#14141f]"
             >
-              <Trash2 size={15} style={{ color: "#000000", border: "1px solid #000000", borderRadius: "4px" }} />
+              {TONES.map((t) => <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>)}
+            </select>
+            <button type="button" onClick={clearChat} disabled={messages.length === 0} aria-label="Clear chat" className="flex h-9 w-9 items-center justify-center rounded-full border border-[#e8e8ee] bg-white text-[#5f5f6e] disabled:opacity-35">
+              <Trash2 size={16} />
             </button>
           </div>
+        </header>
 
-          <div className="px-5 py-4">
-            {!hasStarted ? (
-              /* Empty state: gradient avatar + greeting + chips */
-              <div className="flex flex-col items-center justify-center text-center pt-2 pb-6">
-                {/* Gradient orb avatar */}
-                <div
-                  className="w-16 h-16 rounded-full flex items-center justify-center mb-4"
-                  style={{ background: "radial-gradient(circle at 30% 25%, rgba(255,255,255,0.4) 0%, transparent 25%), radial-gradient(circle at 35% 30%, #5B21B6 0%, #3E0F8D 45%, #2D0A6E 100%)", }}
-                >
-                  <span className="text-[28px] font-sans font-bold text-white leading-none">P</span>
-                </div>
-                <h2 className="font-sans font-extrabold text-[32px] tracking-tight mt-0 mb-3 m-0 leading-tight" style={{ minHeight: "2.5em" }}>
-                  {greetingText}
-                  {greetingText.length < greetingFull.length && <span className="inline-block w-[3px] h-[0.85em] ml-0.5 align-baseline" style={{ background: "var(--purch-accent)", animation: "blink 0.6s step-end infinite" }} />}
-                </h2>
-                <div className="flex flex-wrap gap-2 justify-center mt-2">
-                  {PROMPT_CHIPS.map((c, i) => (
-                    <button
-                      key={c}
-                      onClick={() => {
-                        setDraft(c);
-                        inputRef.current?.focus();
-                      }}
-                      className={`text-[12.5px] px-3.5 py-1.5 rounded-full cursor-pointer transition-all duration-300 ${i >= 2 ? "md:hidden" : ""}`}
-                      style={{
-                        border: "1px solid var(--purch-line)",
-                        background: "#FFFFFF",
-                        color: "var(--purch-ink)",
-                        opacity: greetingDone ? 1 : 0,
-                        transform: greetingDone ? "translateY(0)" : "translateY(8px)",
-                        transitionDelay: `${greetingDone ? (i + 1) * 100 : 0}ms`,
-                      }}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              /* Thread — fixed responsive height that fits the viewport so the
-                 page itself doesn't scroll; only the conversation scrolls. */
-              <div className="h-[calc(100dvh-280px)] md:h-[calc(100dvh-300px)] lg:h-[calc(100dvh-310px)] overflow-y-auto">
-                {messages.map((m, i) =>
-                  m.role === "user" ? (
-                    <div key={i} className="flex justify-end py-2.5">
-                      <div className="purch-bubble-user max-w-[78%]">{m.text}</div>
-                    </div>
-                  ) : (
-                    <div key={i} className="flex items-start gap-2.5 py-2.5">
-                      <div
-                        className="mt-0.5 w-7 h-7 shrink-0 rounded-full flex items-center justify-center"
-                        style={{ background: "radial-gradient(circle at 30% 25%, rgba(255,255,255,0.4) 0%, transparent 25%), radial-gradient(circle at 35% 30%, #5B21B6 0%, #3E0F8D 45%, #2D0A6E 100%)", }}
-                      >
-                        <span className="font-sans font-bold text-[11px] text-white">P</span>
-                      </div>
-                      <div className="flex-1">
-                        <ReceiptLine>
-                          {m.alert === "warning" && (
-                            <span className="font-bold uppercase text-[0.65rem] tracking-[0.1em] mr-1" style={{ color: "var(--purch-gold)" }}>
-                              <AlertTriangle size={12} strokeWidth={1.5} className="inline-block mr-1" />Budget warning —{" "}
-                            </span>
-                          )}
-                          {m.alert === "danger" && (
-                            <span className="font-bold uppercase text-[0.65rem] tracking-[0.1em] mr-1" style={{ color: "var(--purch-rust)" }}>
-                              <AlertTriangle size={12} strokeWidth={1.5} className="inline-block mr-1" />Over budget —{" "}
-                            </span>
-                          )}
-                          {m.text}
-                          {m.meta && (
-                            <div className="mt-1 text-[12.5px]" style={{ color: "var(--purch-pine)" }}>
-                              {m.meta}
-                            </div>
-                          )}
-                        </ReceiptLine>
-                      </div>
-                    </div>
-                  )
-                )}
-                {busy && (
-                  <div className="flex items-start gap-2.5 py-2.5">
-                    <div
-                      className="mt-0.5 w-7 h-7 shrink-0 rounded-full flex items-center justify-center"
-                      style={{ background: "radial-gradient(circle at 30% 25%, rgba(255,255,255,0.4) 0%, transparent 25%), radial-gradient(circle at 35% 30%, #5B21B6 0%, #3E0F8D 45%, #2D0A6E 100%)", }}
-                    >
-                      <span className="font-sans font-bold text-[11px] text-white">P</span>
-                    </div>
-                    <div className="flex-1">
-                      <ReceiptLine>
-                        <span className="opacity-60">Purch is writing…</span>
-                      </ReceiptLine>
-                    </div>
-                  </div>
-                )}
-                <div ref={endRef} />
-              </div>
-            )}
-          </div>
-
-          {/* Composer — always inside the receipt */}
-          {awaitingWallet ? (
-            <div className="px-5 pb-4">
-              <div className="text-[11px] uppercase tracking-[0.1em] text-[color:var(--purch-taupe)] mb-2">
-                Pick a wallet — required
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {walletChoices.map((w) => (
-                  <button
-                    key={w.id}
-                    onClick={() => chooseWallet(w.id)}
-                    className="flex flex-col items-start gap-0.5 px-3.5 py-2 rounded-lg text-left"
-                    style={{ background: "var(--purch-paper)", border: "1px solid var(--purch-line-soft)" }}
-                  >
-                    <span className="text-sm font-semibold">{w.name}</span>
-                    <span className="font-['JetBrains_Mono'] text-[0.65rem] text-[color:var(--purch-taupe)]">
-                      {w.wallet_type} · ₱{w.balance_display}
-                    </span>
+        <div className="mt-5 flex-1">
+          {messages.length === 0 ? (
+            <div className="rounded-2xl border border-[#e8e8ee] bg-white p-5">
+              <p className="m-0 text-[16px] font-semibold text-[#14141f]">Hi {firstName}, what do you want to know?</p>
+              <p className="m-0 mt-1.5 text-[14px] leading-relaxed text-[#5f5f6e]">
+                Log a purchase (“coffee 150 gcash”), check a budget, or ask where your money went. I only answer from your own records and plan.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {CHIPS.map((c) => (
+                  <button key={c} type="button" disabled={busy} onClick={() => send(c)} className="rounded-full border border-[#e4e4ea] bg-[#f7f7f9] px-3.5 py-2 text-[13px] font-medium text-[#2a2a35] disabled:opacity-50">
+                    {c}
                   </button>
                 ))}
               </div>
-              <p className="text-xs text-[color:var(--purch-taupe)] mt-3 m-0">
-                Every purchase needs a wallet so your balances stay accurate.
-              </p>
             </div>
           ) : (
-            <div className="px-5 pb-4">
-              {/* Combined input area — larger, tone selector inside */}
-              <div className="rounded-xl border overflow-hidden flex flex-col" style={{ border: "1px solid var(--purch-line-soft)", background: "#FFFFFF" }}>
-                <textarea
-                  ref={inputRef}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  disabled={busy}
-                  onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  placeholder="What would you like to track?"
-                  rows={2}
-                  className="flex-1 px-4 pt-3 pb-1 text-[14px] disabled:opacity-60 bg-transparent outline-none border-none resize-none min-h-[60px]"
-                />
-                <div className="flex items-center justify-between px-3 py-2" style={{ borderTop: "1px solid var(--purch-line-soft)" }}>
-                  <select
-                    value={tone}
-                    onChange={(e) => changeTone(e.target.value)}
-                    className="text-[11px] font-medium px-2 py-1 rounded-md outline-none cursor-pointer"
-                    style={{ background: "#242424", color: "#FFFFFF", border: "none" }}
-                  >
-                    {TONE_OPTIONS.map((t) => (
-                      <option key={t} value={t}>{t.charAt(0).toUpperCase() + t.slice(1)}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() => send()}
-                    disabled={busy}
-                    className="flex items-center justify-center w-8 h-8 rounded-full shrink-0 transition-colors hover:bg-gray-100 disabled:opacity-40"
-                    style={{ background: "transparent" }}
-                  >
-                    <Send size={14} style={{ color: "var(--purch-ink)" }} />
+            <div className="flex flex-col gap-3">
+              {messages.map((m, i) => {
+                const mine = m.role === "user";
+                return (
+                  <div key={i} className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
+                    <div className={`max-w-[86%] whitespace-pre-wrap rounded-2xl px-4 py-2.5 text-[14.5px] leading-relaxed ${mine ? "rounded-br-md bg-[#181925] text-white" : "rounded-bl-md border border-[#ebebef] bg-white text-[#14141f]"}`}>
+                      {m.text}
+                    </div>
+                    <div className="mt-1 flex items-center gap-2 px-1 text-[11px] text-[#7a7a87]">
+                      {m.time && <span>{m.time}</span>}
+                      {!mine && m.meta && <span>· {m.meta}</span>}
+                    </div>
+                  </div>
+                );
+              })}
+              {busy && <div className="self-start rounded-2xl rounded-bl-md border border-[#ebebef] bg-white px-4 py-2.5 text-[14px] text-[#63636f]">Thinking…</div>}
+              <div ref={endRef} />
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4">
+          {awaitingWallet && walletChoices.length > 0 && (
+            <div className="mb-3 rounded-2xl border border-[#e8e8ee] bg-white p-3">
+              <div className="mb-2 text-[13px] font-medium text-[#14141f]">Which account was this from?</div>
+              <div className="flex flex-wrap gap-2">
+                {walletChoices.map((w) => (
+                  <button key={w.id} type="button" disabled={busy} onClick={() => chooseWallet(w.id)} className="rounded-full border border-[#e4e4ea] bg-[#f7f7f9] px-3.5 py-2 text-left text-[13px] font-medium disabled:opacity-50">
+                    {w.name} <span className="font-normal text-[#63636f]">· {typeof w.balance === "number" ? `₱${w.balance.toLocaleString("en-PH", { maximumFractionDigits: 2 })}` : w.balance_display}</span>
                   </button>
-                </div>
+                ))}
               </div>
             </div>
           )}
-
-          <PerforatedEdge />
+          {error && <div className="mb-2 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] leading-relaxed text-[#b91c1c]">{error}</div>}
+          <Textarea
+            value={draft}
+            onValueChange={setDraft}
+            onSubmit={(v) => { void send(v); }}
+            placeholder={awaitingWallet ? "Pick an account above to continue…" : "Ask about your money, or log an expense…"}
+            minRows={1}
+            maxRows={6}
+            disabled={busy || awaitingWallet}
+            footer={<span className="text-[12px] text-[#63636f]">{awaitingWallet ? "Waiting for an account" : "Try “coffee 120 gcash”"}</span>}
+            action={
+              <button
+                type="button"
+                onClick={() => send()}
+                disabled={busy || awaitingWallet || !draft.trim()}
+                aria-label="Send message"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#181925] text-white disabled:opacity-30"
+              >
+                <Send size={16} />
+              </button>
+            }
+          />
+          <p className="m-0 mt-2 text-center text-[11px] text-[#7a7a87]">Purch answers from your saved records and plan — not a licensed financial adviser.</p>
         </div>
       </div>
-    </div>
-  </div>
     </PageShell>
   );
 }
