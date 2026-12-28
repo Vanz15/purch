@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { ArrowRight } from "lucide-react";
+import { PurchIcon } from "@/components/PurchIcon";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -82,7 +83,8 @@ export default function LoginPage() {
       <div className="w-full max-w-[400px]">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block">
+          <Link href="/" className="inline-flex items-center gap-2">
+            <PurchIcon size={30} rounded />
             <span
               style={{
                 fontFamily: "'Playfair Display', Georgia, serif",

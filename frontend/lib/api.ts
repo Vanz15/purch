@@ -184,25 +184,49 @@ export interface ToneResponse {
 // Short in-memory read cache so moving between pages shows data immediately.
 // Mutations clear the affected keys; TTL keeps stale data from living long.
 const readCache = new Map<string, { at: number; data: any }>();
+// Same-key reads share one request, so a preload and a page mounting at the
+// same time don't fetch the same endpoint twice.
+const inFlight = new Map<string, Promise<any>>();
+let cacheEpoch = 0;
 const READ_TTL = 45_000;
 
 function cachedJson<T>(key: string, fetcher: () => Promise<T>): Promise<T> {
   const hit = readCache.get(key);
   if (hit && Date.now() - hit.at < READ_TTL) return Promise.resolve(hit.data as T);
-  return fetcher().then((data) => {
-    readCache.set(key, { at: Date.now(), data });
-    return data;
-  });
+  const pending = inFlight.get(key);
+  if (pending) return pending as Promise<T>;
+  const epoch = cacheEpoch;
+  let promise: Promise<T>;
+  promise = fetcher().then(
+    (data) => {
+      // Skip caching if something invalidated the cache while this was in flight.
+      if (epoch === cacheEpoch) readCache.set(key, { at: Date.now(), data });
+      if (inFlight.get(key) === promise) inFlight.delete(key);
+      return data;
+    },
+    (error) => {
+      if (inFlight.get(key) === promise) inFlight.delete(key);
+      throw error;
+    }
+  );
+  inFlight.set(key, promise);
+  return promise;
 }
 
 function invalidateRead(...prefixes: string[]) {
+  cacheEpoch += 1;
   for (const key of Array.from(readCache.keys())) {
     if (prefixes.some((p) => key.startsWith(p))) readCache.delete(key);
+  }
+  for (const key of Array.from(inFlight.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) inFlight.delete(key);
   }
 }
 
 export function invalidateClientCache() {
+  cacheEpoch += 1;
   readCache.clear();
+  inFlight.clear();
 }
 
 function after<T>(promise: Promise<T>, ...prefixes: string[]): Promise<T> {

@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: "Purch — Budget tracking, reimagined",
   description:
     "Log expenses the way you text — casually. Purch extracts the item, amount, and category, and reacts in the tone you pick.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export const viewport: Viewport = {

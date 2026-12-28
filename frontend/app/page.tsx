@@ -7,6 +7,7 @@ import { ArrowRight } from "lucide-react";
 import { Brand } from "@/lib/ui";
 import { PerforatedEdge, ReceiptHeader } from "@/lib/receipt";
 import { createClient } from "@/lib/supabase/client";
+import { PurchIcon } from "@/components/PurchIcon";
 
 /* ── CountUp component for animated numbers ── */
 function CountUp({ target, prefix = "", suffix = "", duration = 800 }: { target: number; prefix?: string; suffix?: string; duration?: number }) {
@@ -148,9 +149,7 @@ function Navbar() {
       }}>
         {/* Logo */}
         <Link href="/" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
-          <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-            <span style={{ fontSize: 14, fontWeight: 700, color: "#7C6EDC", fontFamily: "'Playfair Display', Georgia, serif" }}>P</span>
-          </div>
+          <PurchIcon size={28} rounded />
         </Link>
 
         {/* Nav links — hidden on mobile */}
@@ -559,7 +558,10 @@ export default function LandingPage() {
         <div style={{ maxWidth: 1200, margin: "0 auto" }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 48, marginBottom: 48 }}>
             <div>
-              <span style={{ fontFamily: "'Playfair Display', Georgia, serif", fontWeight: 600, fontStyle: "italic", fontSize: 22, background: "linear-gradient(135deg, #7c6edc, #8575e8)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", letterSpacing: "-0.02em" }}>purch</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <PurchIcon size={26} rounded />
+                <span style={{ fontFamily: "'Playfair Display', Georgia, serif", fontWeight: 600, fontStyle: "italic", fontSize: 22, background: "linear-gradient(135deg, #7c6edc, #8575e8)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", letterSpacing: "-0.02em" }}>purch</span>
+              </div>
               <p style={{ fontSize: 12, color: V.ash, marginTop: 8, maxWidth: 280 }}>Created by Aivann Herald Martinez. Built for Filipino money habits.</p>
               <div style={{ display: "flex", gap: 14, marginTop: 12 }}>
                 <a href="https://github.com/vanzmhl" target="_blank" rel="noopener noreferrer" style={{ color: V.graphite }} aria-label="GitHub">

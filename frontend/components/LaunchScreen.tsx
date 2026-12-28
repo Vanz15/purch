@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { LightWriting } from "@/components/hairline/light-writing";
+import { preloadApp } from "@/lib/preload";
 
 // Plays once per browser-tab session, on first launch of the app.
 const SEEN_KEY = "purch:launch-seen:v1";
@@ -9,6 +11,7 @@ const SEEN_KEY = "purch:launch-seen:v1";
 export const LAUNCH_COLORS = ["#5b4bc4", "#7c6edc", "#a78bfa"];
 
 export function LaunchScreen() {
+  const router = useRouter();
   const [phase, setPhase] = useState<"hidden" | "writing" | "leaving">("hidden");
   const timers = useRef<number[]>([]);
   const started = useRef(false);
@@ -43,13 +46,15 @@ export function LaunchScreen() {
     }
     if (seen) return;
     setPhase("writing");
+    // While "purch" writes, warm the next screens so they open with less loading.
+    void preloadApp(router);
     // Safety net: never trap the page if the canvas can't run.
     later(() => dismiss(), 4500);
     return () => {
       timers.current.forEach((id) => window.clearTimeout(id));
       timers.current = [];
     };
-  }, [dismiss, later]);
+  }, [dismiss, later, router]);
 
   if (phase === "hidden") return null;
 
