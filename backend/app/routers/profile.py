@@ -50,6 +50,7 @@ DEFAULT_PROFILE: dict = {
     "risk_reaction": "",
     "investments": [],
     "risk_cap_pct": 0.0,
+    "checkins": [],
     "rules_accepted": False,
     "categories": [],
     "commitments": [],
@@ -169,6 +170,16 @@ def clean_profile(payload: object) -> dict:
             inv.append(value)
     out["investments"] = inv
     out["risk_cap_pct"] = _number(payload.get("risk_cap_pct", 0), "risk_cap_pct", maximum=100)
+    raw_checkins = payload.get("checkins") or []
+    if not isinstance(raw_checkins, list) or len(raw_checkins) > 400:
+        raise ValueError("checkins must be a list of at most 400 dates")
+    checkins: set[str] = set()
+    for value in raw_checkins:
+        try:
+            checkins.add(date.fromisoformat(str(value)).isoformat())
+        except ValueError:
+            raise ValueError("checkins must contain YYYY-MM-DD dates")
+    out["checkins"] = sorted(checkins)
     out["rules_accepted"] = bool(payload.get("rules_accepted", False))
 
     # Crypto is opt-in. Legacy payloads without crypto_enabled count as enabled when they set a cap.

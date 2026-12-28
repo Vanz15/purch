@@ -2,6 +2,23 @@
 
 @import "tailwindcss";
 
+/* shadcn-style tokens for Hairline UI (@hairline/*) components. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
 @source "../app";
 @source "../lib";
 @source "../components";
@@ -62,6 +79,21 @@
   --purch-shadow-md: rgba(0, 0, 0, 0.06) 0px 1px 3px 0px, rgba(0, 0, 0, 0.06) 0px 8px 16px 0px, rgba(0, 0, 0, 0.02) 0px 0px 0px 1px;
   --purch-shadow-lg: rgba(0, 0, 0, 0.06) 0px 1px 3px 0px, rgba(0, 0, 0, 0.06) 0px 8px 16px 0px, rgba(0, 0, 0, 0.02) 0px 0px 0px 1px;
   --purch-shadow-bubble: rgba(0, 0, 0, 0.08) 0px 1px 1px 0px, rgba(0, 0, 0, 0.05) 0px 0px 0px 1px;
+
+  /* Hairline UI / shadcn tokens */
+  --background: #ffffff;
+  --foreground: #181925;
+  --card: #ffffff;
+  --primary: #7c6edc;
+  --muted: #eeeef2;
+  --muted-foreground: #63636f;
+  --border: #e8e8ee;
+  --ring: #7c6edc;
+  --chart-1: #7c6edc;
+  --chart-2: #2f9e63;
+  --chart-3: #f59e0b;
+  --chart-4: #2c78fc;
+  --chart-5: #d6409f;
 }
 
 * { box-sizing: border-box; }

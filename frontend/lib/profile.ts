@@ -24,6 +24,7 @@ export interface Commitment {
 
 export interface Profile {
   display_name: string;
+  checkins: string[];
   currency: string;
   timezone: string;
   age: number;
@@ -57,6 +58,7 @@ export interface ProfileResponse {
 
 export const DEFAULT_PROFILE: Profile = {
   display_name: "",
+  checkins: [],
   currency: "PHP",
   timezone: "Asia/Manila",
   age: 0,
@@ -130,6 +132,7 @@ export function normalizeProfile(raw: unknown): Profile {
     paydays: Array.isArray(p.paydays) && p.paydays.length === 2 ? p.paydays : DEFAULT_PROFILE.paydays,
     categories: Array.isArray(p.categories) ? p.categories : [],
     commitments: Array.isArray(p.commitments) ? p.commitments : [],
+    checkins: Array.isArray(p.checkins) ? p.checkins : [],
   };
   if (typeof p.crypto_enabled !== "boolean") merged.crypto_enabled = num(p.crypto_cap_pct) > 0;
   merged.income_sources = Array.isArray(p.income_sources) ? p.income_sources : [];

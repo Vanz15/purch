@@ -7,6 +7,25 @@ import { api, AnalyticsResponse } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
+import { SpendingRing, type SpendCategory } from "@/components/hairline/spending-ring";
+import { BalanceMeter } from "@/components/hairline/balance-meter";
+import { StreakChain, type StreakDay } from "@/components/hairline/streak-chain";
+
+function localISODate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function bestStreak(dates: string[]): number {
+  const sorted = Array.from(new Set(dates)).sort();
+  let best = 0, run = 0, prev: number | null = null;
+  for (const d of sorted) {
+    const t = new Date(`${d}T00:00:00`).getTime();
+    run = prev !== null && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1;
+    if (run > best) best = run;
+    prev = t;
+  }
+  return best;
+}
 
 const KIND_META = {
   need: { label: "Need", dot: "#9be3b4" },
@@ -21,6 +40,8 @@ export default function HomePage() {
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [openCat, setOpenCat] = useState<string | null>(null);
+  const [parts, setParts] = useState<Record<string, SpendCategory[]>>({});
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -46,6 +67,72 @@ export default function HomePage() {
   useEffect(() => {
     if (auth.ready) load();
   }, [auth.ready, load]);
+
+  // When a ring category opens, load its parts (top items) from the user's transactions.
+  useEffect(() => {
+    if (!openCat || parts[openCat]) return;
+    let alive = true;
+    const cat = openCat;
+    api.transactions.list({ category: cat, limit: 200 }).then((res: any) => {
+      if (!alive) return;
+      const map = new Map<string, number>();
+      for (const tx of res.transactions || []) {
+        const name = String(tx.item || "Other").trim() || "Other";
+        map.set(name, (map.get(name) || 0) + Number(tx.amount || 0));
+      }
+      const list: SpendCategory[] = Array.from(map.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([name, value], i) => ({
+          id: `${cat}-${i}`,
+          label: name.length > 16 ? `${name.slice(0, 15)}…` : name,
+          value: Math.max(0, Math.round(value * 100) / 100),
+        }));
+      setParts((prev) => ({ ...prev, [cat]: list }));
+    }).catch(() => {
+      if (alive) setParts((prev) => ({ ...prev, [cat]: [] }));
+    });
+    return () => { alive = false; };
+  }, [openCat, parts]);
+
+  const ringData = useMemo<SpendCategory[]>(() => {
+    if (!profile) return [];
+    return (analytics?.categories || [])
+      .filter((c) => Number(c.total) > 0)
+      .map((c) => {
+        const planned = profile.categories.find((x) => x.name === c.category);
+        return {
+          id: c.category,
+          label: c.category,
+          value: Number(c.total),
+          budget: planned && planned.monthly_limit > 0 ? planned.monthly_limit : undefined,
+          children: parts[c.category],
+        };
+      });
+  }, [profile, analytics, parts]);
+
+  const todayStr = localISODate(new Date());
+  const checkins = profile?.checkins || [];
+  const streakHistory = useMemo<StreakDay[]>(() => {
+    const out: StreakDay[] = [];
+    if (checkins.length === 0) return out; // no history before the first check-in
+    const first = [...checkins].sort()[0];
+    const now = new Date();
+    for (let i = 29; i >= 1; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const iso = localISODate(d);
+      if (iso < first) continue;
+      out.push(checkins.includes(iso) ? "done" : "missed");
+    }
+    return out;
+  }, [checkins]);
+
+  async function completeToday() {
+    if (!profile || profile.checkins.includes(todayStr)) return;
+    const next = normalizeProfile({ ...profile, checkins: [...profile.checkins, todayStr].slice(-400) });
+    await api.profile.save(next, true);
+    setProfile(next);
+  }
 
   const view = useMemo(() => {
     if (!profile) return null;
@@ -149,6 +236,40 @@ export default function HomePage() {
           <Link href="/chat" className="mt-1.5 inline-block text-[13px] font-semibold text-[#5b4bc4]" style={{ textDecoration: "none" }}>Ask your advisor →</Link>
         </div>
 
+        {/* Where the money went: Hairline SpendingRing, drilling into top items */}
+        {ringData.length > 0 && (
+          <section className="mt-8">
+            <div className="mb-2.5 flex items-baseline justify-between">
+              <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em]">Where it went</h2>
+              <Link href="/log" className="text-[13px] font-medium text-[#5f5f6e]" style={{ textDecoration: "none" }}>All activity</Link>
+            </div>
+            <div className="flex justify-center rounded-2xl border border-[#e8e8ee] bg-white py-6">
+              <SpendingRing
+                data={ringData}
+                label={`Spent in ${view.monthLabel}`}
+                format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
+                locales="en-PH"
+                size={272}
+                thickness={44}
+                open={openCat}
+                onOpenChange={setOpenCat}
+              />
+            </div>
+          </section>
+        )}
+
+        {/* Cash flow: Hairline BalanceMeter */}
+        <section className="mt-8">
+          <h2 className="m-0 mb-2.5 text-[18px] font-semibold tracking-[-0.01em]">Cash flow this month</h2>
+          <BalanceMeter
+            title="Net so far"
+            inflow={{ label: "Take-home", value: ef.income }}
+            outflow={{ label: "Spent + dues", value: view.spent + ef.dues }}
+            format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
+            locales="en-PH"
+          />
+        </section>
+
         {/* Plan at a glance */}
         <section className="mt-8">
           <div className="mb-2.5 flex items-baseline justify-between">
@@ -194,6 +315,21 @@ export default function HomePage() {
               </div>
             )}
           </div>
+        </section>
+
+        {/* Daily check-in: Hairline StreakChain */}
+        <section className="mt-8">
+          <StreakChain
+            history={streakHistory}
+            today={checkins.includes(todayStr)}
+            deadline={new Date(new Date().setHours(23, 59, 59, 999))}
+            freezes={0}
+            best={bestStreak(checkins)}
+            date={todayStr}
+            title="Daily money check-in"
+            actionLabel="Check in today"
+            onCompleteToday={completeToday}
+          />
         </section>
 
         {/* Recent */}

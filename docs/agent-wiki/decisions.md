@@ -23,3 +23,10 @@
 - Onboarding runs full-screen without the dock; safe-area top padding applied to mobile pages.
 - Home redesigned: brand mark + avatar, date line, serif greeting, dark hero card for left-to-spend, Needs/Wants/Giving row, personalised next-move note, hairline plan rows, recent activity.
 - Backend FastAPI version bumped to "002" as a deploy marker (checked via /openapi.json).
+
+## 2026-12-28 — 004 Hairline UI components
+
+- Added `components/hairline/` (spending-ring, balance-meter, streak-chain + number-roll, text-morph, ui-interaction-motion) from Hairline registry JSON (MIT). No new npm deps.
+- shadcn tokens (`--background`, `--foreground`, `--muted`, `--border`, `--ring`, `--chart-1..5`) + `@theme inline` added to globals.css.
+- Home now includes: SpendingRing (categories vs budget, drill into top items loaded per open from transactions API), BalanceMeter (take-home vs spent + dues), StreakChain (daily check-in, stored in `profile.checkins`).
+- Profile accepts `checkins` (validated, sorted, max 400). FastAPI version marker 004.
