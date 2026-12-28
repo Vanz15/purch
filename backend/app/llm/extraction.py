@@ -101,6 +101,8 @@ worth 200 pesos", "got 500 from dad"). Do NOT call the tool for:
 If the message has a number but nothing concrete happened with money
 right now, do NOT call the tool.
 
+Important: if the user clearly refers to a money movement but omits the amount (e.g. "I bought coffee" or "borrowed from dad"), still call the tool with the best transaction_type/item and amount 0 — the caller will ask for the missing amount. Use plain, natural phrasing in whatever language or mix the user writes (English, Taglish, Filipino, etc.), and keep item/category_hint close to the user's words.
+
 Also check whether the user mentions when this happened (e.g.
 "yesterday", "last Friday", "July 20") and capture that in date_reference.
 If no date is mentioned, leave date_reference empty — it will default to
@@ -108,17 +110,21 @@ today.
 """
 
 
-def extract_transaction(message: str) -> dict | None:
-    """Calls Groq with tool-calling to extract transaction details from a raw
-    message segment. Returns None if the segment doesn't appear to describe
-    an actual movement of money."""
+from llm.context import user_content
+
+
+def extract_transaction(message: str, history: list[dict] | None = None) -> dict | None:
+    """Calls the LLM with tool-calling to extract transaction details from a
+    raw message segment. Returns None if the segment doesn't appear to
+    describe an actual movement of money, or {"needs_clarification": ...}
+    when it is clearly a money movement but key details are missing."""
     client = get_client()
 
     response = client.chat.completions.create(
         model=THINKING_MODEL,
         messages=[
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": message},
+            {"role": "user", "content": user_content(message, history)},
         ],
         tools=[EXTRACT_TOOL],
         tool_choice="auto",
@@ -142,6 +148,13 @@ def extract_transaction(message: str) -> dict | None:
         return None
 
     if amount <= 0:
+        if args.get("transaction_type") in TRANSACTION_TYPES:
+            return {
+                "needs_clarification": (
+                    "How much was that? Send the item and amount together, "
+                    "like 'coffee 150' or 'allowance from mom 500'."
+                )
+            }
         return None
 
     currency = args.get("currency", "PHP")

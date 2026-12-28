@@ -40,7 +40,12 @@ ACTION_HANDLERS = {
 }
 
 
-def _new_segment_state(user_id: str, action_type: str, raw_segment: str) -> AgentState:
+def _new_segment_state(
+    user_id: str,
+    action_type: str,
+    raw_segment: str,
+    history: list[dict] | None = None,
+) -> AgentState:
     return {
         "user_id": user_id,
         "message": raw_segment,
@@ -58,6 +63,7 @@ def _new_segment_state(user_id: str, action_type: str, raw_segment: str) -> Agen
         "pending_conversion": None,
         "tx_date": None,
         "budget_action": None,
+        "history": history or [],
     }
 
 
@@ -83,13 +89,14 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
             "amount": float(result.get("amount") or 0),
             "item": str(result.get("item") or "purchase"),
             "raw_segment": str(result.get("message") or ""),
+            "transaction_type": str(result.get("transaction_type") or "purchase"),
             "wallet": str(result.get("wallet_name") or ""),
             "wallet_note": str(result.get("wallet_note") or ""),
         })
 
 
-def run_agent(user_id: str, message: str) -> dict:
-    actions = decompose_message(message)
+def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> dict:
+    actions = decompose_message(message, history)
     responses: list[str] = []
 
     final: dict = {
@@ -107,10 +114,13 @@ def run_agent(user_id: str, message: str) -> dict:
         "pending_conversion": None,
         "tx_date": None,
         "transactions": [],
+        "history": history or [],
     }
 
     for action in actions:
-        segment_state = _new_segment_state(user_id, action["action_type"], action["raw_segment"])
+        segment_state = _new_segment_state(
+            user_id, action["action_type"], action["raw_segment"], history
+        )
         handler = ACTION_HANDLERS.get(action["action_type"], fallback_reply_node)
         result = handler(segment_state)
 

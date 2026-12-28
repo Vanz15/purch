@@ -118,6 +118,8 @@ export interface ChatResponse {
   pending_conversion?: any;
   pending_edit?: any;
   alert?: any;
+  history?: Array<{ role: string; content: string }>;
+  client_request_id?: string;
 }
 
 export interface AnalyticsResponse {

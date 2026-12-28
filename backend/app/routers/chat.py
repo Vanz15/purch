@@ -16,6 +16,7 @@ Branch order in `send_message` is load-bearing and MUST stay:
 import asyncio
 import logging
 import os
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -39,6 +40,40 @@ def _invalidate_analytics_cache(user_id: str):
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
 
+# Recent successful chat responses keyed by (user_id, client_request_id).
+# Retries of the same request return the same answer instead of writing twice.
+_REPLY_TTL_SECONDS = 600
+_REPLY_CACHE_MAX = 500
+_reply_cache: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
+def _cached_reply(user_id: str, request_id: str | None) -> dict | None:
+    if not request_id:
+        return None
+    key = (user_id, request_id)
+    entry = _reply_cache.get(key)
+    if entry is None:
+        return None
+    stored_at, payload = entry
+    if time.monotonic() - stored_at > _REPLY_TTL_SECONDS:
+        _reply_cache.pop(key, None)
+        return None
+    return payload
+
+
+def _store_reply(user_id: str, request_id: str | None, payload: dict) -> None:
+    if not request_id:
+        return
+    now = time.monotonic()
+    if len(_reply_cache) >= _REPLY_CACHE_MAX:
+        expired = [k for k, (ts, _) in _reply_cache.items() if now - ts > _REPLY_TTL_SECONDS]
+        for k in expired:
+            _reply_cache.pop(k, None)
+        if len(_reply_cache) >= _REPLY_CACHE_MAX:
+            _reply_cache.pop(next(iter(_reply_cache)), None)
+    _reply_cache[(user_id, request_id)] = (now, payload)
+
+
 PROMPT_CHIPS: list[str] = [
     "milk tea 85 gcash",
     "grab ride 240 cash",
@@ -54,6 +89,10 @@ PROMPT_CHIPS: list[str] = [
 # --------------------------------------------------------------------------- #
 class ChatRequest(BaseModel):
     message: str
+    # Recent chat turns, oldest first: [{"role": "user"|"assistant", "content": "..."}]
+    history: list[dict] = []
+    # Client-generated id reused across retries so a write is not repeated.
+    client_request_id: str | None = None
     pending_edit: dict | None = None
     pending_conversion: dict | None = None
     pending_wallet: dict | None = None
@@ -309,6 +348,7 @@ def _apply_wallet_for_tx(user_id: str, tx: dict, segment: str) -> str:
     amount = float(tx.get("amount") or 0)
     item = str(tx.get("item") or "purchase")
     tx_id = int(tx.get("transaction_id") or 0)
+    tx_type = str(tx.get("transaction_type") or "purchase")
 
     match = wallet_backend.detect_wallet_in_text(wallets, segment)
     if match is None:
@@ -322,8 +362,8 @@ def _apply_wallet_for_tx(user_id: str, tx: dict, segment: str) -> str:
             match = wallet_backend.match_wallet(wallets, hint)
 
     if match is not None:
-        updated = wallet_backend.apply_purchase(
-            user_id, int(match["id"]), amount, item, tx_id or None
+        updated = wallet_backend.apply_transaction(
+            user_id, int(match["id"]), amount, item, tx_id or None, tx_type
         )
         if updated is not None:
             # Store wallet name on the transaction
@@ -339,10 +379,7 @@ def _apply_wallet_for_tx(user_id: str, tx: dict, segment: str) -> str:
                         )
                 except Exception:
                     pass
-            return (
-                f"💰 Taken from {updated['name']} — ₱"
-                f"{wallet_backend.money(updated['balance'])} left."
-            )
+            return wallet_backend.movement_note(updated, tx_type)
 
     return ""
 
@@ -357,6 +394,7 @@ def _apply_wallet_for_last_tx(user_id: str, prompt: str, tx: dict) -> str:
     amount = float(tx.get("amount") or 0)
     item = str(tx.get("item") or "purchase")
     tx_id = int(tx.get("transaction_id") or 0)
+    tx_type = str(tx.get("transaction_type") or "purchase")
 
     match = wallet_backend.detect_wallet_in_text(wallets, prompt)
     if match is None:
@@ -371,20 +409,17 @@ def _apply_wallet_for_last_tx(user_id: str, prompt: str, tx: dict) -> str:
             match = wallet_backend.match_wallet(wallets, hint)
 
     if match is not None:
-        updated = wallet_backend.apply_purchase(
-            user_id, int(match["id"]), amount, item, tx_id or None
+        updated = wallet_backend.apply_transaction(
+            user_id, int(match["id"]), amount, item, tx_id or None, tx_type
         )
         if updated is not None:
-            return (
-                f"💰 Taken from {updated['name']} — ₱"
-                f"{wallet_backend.money(updated['balance'])} left."
-            )
+            return wallet_backend.movement_note(updated, tx_type)
 
     return ""  # caller parks the tx and returns wallet chips
 
 
 def _default_cash_for_last_tx(user_id: str, tx: dict) -> str:
-    """No wallets exist yet: log the purchase against a Cash wallet by default
+    """No wallet matched: log the purchase against a Cash wallet by default
     so balances stay meaningful, without forcing the user to pick one."""
     try:
         wallets = wallet_backend.list_wallets(user_id) if wallet_backend.available() else []
@@ -397,15 +432,17 @@ def _default_cash_for_last_tx(user_id: str, tx: dict) -> str:
             wid = wallet_backend.create_wallet(user_id, "Cash", "Cash", 0.0, "Default cash wallet")
         else:
             wid = cash["id"]
-        updated = wallet_backend.apply_purchase(
+        tx_type = str(tx.get("transaction_type") or "purchase")
+        updated = wallet_backend.apply_transaction(
             user_id, int(wid), float(tx.get("amount") or 0),
             str(tx.get("item") or "purchase"), int(tx.get("transaction_id") or 0) or None,
+            tx_type,
         )
         if updated is not None:
-            return f"💰 Logged to Cash — ₱{wallet_backend.money(updated['balance'])} balance."
+            return wallet_backend.movement_note(updated, tx_type)
     except Exception as e:
         logger.exception(f"default cash wallet failed: {e}")
-    return "Logged as cash (no wallet set up yet — add one anytime to track balances)."
+    return "Logged with no wallet set up yet — add one anytime to track balances."
 
 
 # --------------------------------------------------------------------------- #
@@ -427,6 +464,10 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     backend.bootstrap()
     backend.ensure_user(user_id)
 
+    cached = _cached_reply(user_id, req.client_request_id)
+    if cached is not None:
+        return ChatResponse(**cached)
+
     # ---- Branch 1: wallet-selection HARD GATE -------------------------------
     if _wallet_selection_required(req):
         choices = req.wallet_choices or []
@@ -445,13 +486,18 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
         raise HTTPException(status_code=400, detail="Type something first — even 'coffee 150' works.")
 
     ctx = _Ctx(req)
+    result: dict = {}
     response_text = ""
     meta = ""
     fatal_error = False
     last_tx: dict = {}
 
     try:
-        if not (os.getenv("GROQ_API_KEY") or "").strip() and not ctx.pending_conversion and not ctx.pending_edit:
+        has_llm_key = bool(
+            (os.getenv("OPENCODE_API_KEY") or "").strip()
+            or (os.getenv("GROQ_API_KEY") or "").strip()
+        )
+        if not has_llm_key and not ctx.pending_conversion and not ctx.pending_edit:
             raise RuntimeError("credentials unavailable")
 
         # ---- Branch 2: debt/lent intent (before generic extraction) ---------
@@ -480,6 +526,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                     "transaction_id": int(tx_id or 0),
                     "amount": php_amount,
                     "item": item,
+                    "transaction_type": "purchase",
                 }
                 _invalidate_analytics_cache(user_id)
                 tone = backend.get_user_tone(user_id)
@@ -509,19 +556,20 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                 try:
                     tx_id = int(edit.get("transaction_id", 0))
                     if edit.get("action") == "delete":
-                        backend.delete_transaction(tx_id)
+                        ok = backend.delete_transaction(tx_id, user_id=user_id)
                         _invalidate_analytics_cache(user_id)
                         ctx.pending_edit = None
-                        edit_reply = ("Deleted.", "", False)
+                        edit_reply = ("Deleted." if ok else "I couldn't find that transaction anymore.", "", False)
                     else:
-                        backend.update_transaction(
+                        ok = backend.update_transaction(
                             tx_id,
+                            user_id=user_id,
                             amount=float(edit["new_amount"]) if edit.get("new_amount") else None,
                             category=str(edit["new_category"]) if edit.get("new_category") else None,
                         )
                         _invalidate_analytics_cache(user_id)
                         ctx.pending_edit = None
-                        edit_reply = ("Updated!", "", False)
+                        edit_reply = ("Updated!" if ok else "I couldn't find that transaction anymore.", "", False)
                 except Exception as e:
                     logger.exception(f"Edit confirm failed: {e}")
                     edit_reply = (safe_error_message(e), "", True)
@@ -530,7 +578,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                 response_text, meta, fatal_error = edit_reply
             else:
                 # ---- Branch 6: full agent round-trip -----------------------
-                result = backend.run_agent(user_id, prompt)
+                result = backend.run_agent(user_id, prompt, req.history)
                 response_text = result.get("response") or ""
                 if result.get("pending_conversion"):
                     pc = result["pending_conversion"]
@@ -558,6 +606,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                         "transaction_id": int(result["transaction_id"] or 0),
                         "amount": float(result["amount"]),
                         "item": str(result.get("item") or "purchase"),
+                        "transaction_type": str(result.get("transaction_type") or "purchase"),
                     }
     except Exception as e:
         logger.exception(f"send_message failed: {e}")
@@ -582,7 +631,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
             # If wallet was already auto-linked in nodes.py, skip re-detection
             if tx.get("wallet"):
                 wallet_notes.append(
-                    tx.get("wallet_note", f"💰 Taken from {tx['wallet']} — balance updated.")
+                    tx.get("wallet_note") or f"💰 Logged against {tx['wallet']}."
                 )
                 continue
             try:
@@ -636,6 +685,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                     "transaction_id": last_tx["transaction_id"],
                     "amount": last_tx["amount"],
                     "item": last_tx["item"],
+                    "transaction_type": last_tx.get("transaction_type") or "purchase",
                 }
                 wallet_choices = _wallet_choice_payload(wallets)
                 awaiting_wallet = True
@@ -647,7 +697,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
 
     alert = backend.classify_alert(response_text)
 
-    return ChatResponse(
+    reply = ChatResponse(
         response=response_text,
         meta=meta,
         alert=alert,
@@ -657,6 +707,9 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
         wallet_choices=wallet_choices,
         awaiting_wallet=awaiting_wallet,
     )
+    if not fatal_error:
+        _store_reply(user_id, req.client_request_id, reply.model_dump())
+    return reply
 
 
 @router.post("/choose-wallet", response_model=ChatResponse)
@@ -666,13 +719,15 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
     pending = req.pending_wallet
     if not pending:
         return ChatResponse(response="")
+    tx_type = str(pending.get("transaction_type") or "purchase")
     try:
-        updated = wallet_backend.apply_purchase(
+        updated = wallet_backend.apply_transaction(
             user_id,
             int(req.wallet_id),
             float(pending.get("amount") or 0),
             pending.get("item") or "purchase",
             int(pending.get("transaction_id") or 0) or None,
+            tx_type,
         )
     except Exception as e:
         logger.exception(f"wallet apply failed: {e}")
@@ -687,10 +742,7 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
             pending_wallet=pending,
         )
     return ChatResponse(
-        response=(
-            f"💰 Logged against {updated['name']} — ₱"
-            f"{wallet_backend.money(updated['balance'])} left."
-        )
+        response=wallet_backend.movement_note(updated, tx_type)
     )
 
 

@@ -7,7 +7,7 @@ Chat-based budget tracker. Type "coffee 150 gcash" and Purch logs the purchase, 
 | Path | What it is | Hosted on |
 |---|---|---|
 | `frontend/` | Next.js 16, React 19, Tailwind 4 | Vercel |
-| `backend/` | FastAPI: chat, wallets, budgets, analytics, guest login | Render (`render.yaml`) |
+| `backend/` | FastAPI: chat, wallets, budgets, analytics, guest login | Vercel |
 | Database and login | Supabase Postgres and Supabase Auth | Supabase |
 
 The browser signs in with Supabase and sends its access token to the backend. The backend verifies the token and talks to Postgres. Guests get a token from the backend instead.
@@ -47,13 +47,22 @@ NEXT_PUBLIC_API_URL=
 
 ## Backend environment variables
 
+Set these in the backend Vercel project (Settings -> Environment Variables). Vercel deployment config is dashboard-managed; the repo has no platform manifest.
+
 | Variable | Purpose |
 |---|---|
 | `REFLEX_DB_URL` or `DB_URL` | Postgres connection string. The first name is historical. |
 | `SUPABASE_URL` | Verifies Supabase logins |
 | `SUPABASE_JWT_SECRET` | Signs and verifies guest tokens |
-| `GROQ_API_KEY` | Model provider |
+| `OPENCODE_API_KEY` | Primary model provider: OpenCode Go subscription key |
+| `OPENCODE_BASE_URL` | Optional; defaults to `https://opencode.ai/inference/go/v1` |
+| `LLM_MODEL` | Optional model override; defaults to `deepseek-v4.1-flash` on OpenCode Go |
+| `GROQ_API_KEY` | Fallback provider when `OPENCODE_API_KEY` is unset |
 | `FRONTEND_ORIGIN` | Allowed browser origins, comma-separated |
+
+## Database migrations
+
+Run `docs/migrations/2026-12-25_transaction_type.sql` once in the Supabase SQL editor (or psql). It adds `transactions.transaction_type` so received/borrowed money is not counted as spending or subtracted from wallets. The backend still runs without it, but direction tracking stays off until it is applied.
 
 ## Check your changes
 
@@ -63,6 +72,10 @@ cd backend && pip install pytest && python -m pytest tests -q
 ```
 
 Tests that call the live model are skipped unless `GROQ_API_KEY` is set. `smoke_test.py` and `verify_phase3.py` write to the configured database, so never point them at production.
+
+## Deployment
+
+GitHub branch `vercel-migration` is production. Frontend and backend are separate Vercel projects built from this repo (project roots `frontend/` and `backend/`). The frontend Vercel project needs `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `NEXT_PUBLIC_API_URL` pointing at the backend Vercel URL. The backend project needs the environment variables above. Render is no longer used.
 
 ## History
 

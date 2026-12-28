@@ -11,4 +11,5 @@ python-dateutil
 
 # LLM + agent pipeline
 groq
+openai
 httpx

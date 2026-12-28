@@ -131,7 +131,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
             "unavailable": True,
         }
 
-    from app.services.db_backend import get_engine
+    from app.services.db_backend import get_engine, supports_transaction_type
 
     try:
         engine = get_engine()
@@ -145,6 +145,16 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
             "recent": [],
             "unavailable": True,
         }
+    spend_filter = (
+        " AND transaction_type NOT IN ('received', 'borrowed')"
+        if supports_transaction_type(engine)
+        else ""
+    )
+    budget_spend_filter = (
+        " AND t.transaction_type NOT IN ('received', 'borrowed')"
+        if supports_transaction_type(engine)
+        else ""
+    )
 
     today = today_in_timezone("")
     current_month = today.replace(day=1)
@@ -174,6 +184,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                     "WHERE user_id = :uid "
                     "AND tx_timestamp >= (:month_start)::timestamp "
                     "AND tx_timestamp < (:month_end)::timestamp"
+                    + spend_filter
                 ),
                 window,
             ).first()
@@ -183,8 +194,9 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                     "SELECT category, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt "
                     "FROM transactions WHERE user_id = :uid "
                     "AND tx_timestamp >= (:month_start)::timestamp "
-                    "AND tx_timestamp < (:month_end)::timestamp "
-                    "GROUP BY category ORDER BY total DESC"
+                    "AND tx_timestamp < (:month_end)::timestamp"
+                    + spend_filter
+                    + " GROUP BY category ORDER BY total DESC"
                 ),
                 window,
             ).all()
@@ -194,8 +206,9 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                     "SELECT CAST(tx_timestamp AS DATE) AS day, COALESCE(SUM(amount), 0) AS total, "
                     "COUNT(*) AS cnt FROM transactions WHERE user_id = :uid "
                     "AND tx_timestamp >= (:month_start)::timestamp "
-                    "AND tx_timestamp < (:month_end)::timestamp "
-                    "GROUP BY CAST(tx_timestamp AS DATE) ORDER BY day"
+                    "AND tx_timestamp < (:month_end)::timestamp"
+                    + spend_filter
+                    + " GROUP BY CAST(tx_timestamp AS DATE) ORDER BY day"
                 ),
                 window,
             ).all()
@@ -206,8 +219,9 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                     "FROM budgets b LEFT JOIN transactions t "
                     "ON t.user_id = b.user_id AND t.category = b.category "
                     "AND t.tx_timestamp >= (:month_start)::timestamp "
-                    "AND t.tx_timestamp < (:month_end)::timestamp "
-                    "WHERE b.user_id = :uid AND b.period = 'monthly' "
+                    "AND t.tx_timestamp < (:month_end)::timestamp"
+                    + budget_spend_filter
+                    + " WHERE b.user_id = :uid AND b.period = 'monthly' "
                     "GROUP BY b.category, b.limit_amount ORDER BY b.category"
                 ),
                 window,

@@ -17,7 +17,7 @@ def log_transaction_node(state: AgentState) -> AgentState:
         state["response"] = "I can only help with logging transactions, budgets, and spending questions."
         return state
 
-    extracted = extract_transaction(state["message"])
+    extracted = extract_transaction(state["message"], state.get("history"))
 
     if extracted is None:
         state["is_purchase"] = False
@@ -26,6 +26,11 @@ def log_transaction_node(state: AgentState) -> AgentState:
             "'fries 100 php' or 'gave my mother allowance worth 200 pesos' "
             "and I'll log it for you."
         )
+        return state
+
+    if extracted.get("needs_clarification"):
+        state["is_purchase"] = False
+        state["response"] = str(extracted["needs_clarification"])
         return state
 
     if extracted["currency"] != "PHP":
@@ -59,6 +64,7 @@ def _finalize_transaction(state: AgentState) -> AgentState:
     await_conversion_node can call it after a currency reply too."""
     from db.models import get_budget, get_month_spent
 
+    tx_type = str(state.get("transaction_type") or "purchase")
     tx_id = insert_transaction(
         user_id=state["user_id"],
         raw_text=state["message"],
@@ -66,10 +72,11 @@ def _finalize_transaction(state: AgentState) -> AgentState:
         amount=state["amount"],
         category=state["category"],
         tx_date=state.get("tx_date"),
+        transaction_type=tx_type,
     )
     state["transaction_id"] = tx_id
 
-    # Detect wallet from the raw segment and apply balance deduction
+    # Detect wallet from the raw segment and apply balance movement
     try:
         from app.services import wallet_backend
         if wallet_backend.available():
@@ -84,9 +91,9 @@ def _finalize_transaction(state: AgentState) -> AgentState:
                 except Exception:
                     pass
             if match is not None:
-                updated = wallet_backend.apply_purchase(
+                updated = wallet_backend.apply_transaction(
                     state["user_id"], int(match["id"]),
-                    float(state["amount"]), state["item"], tx_id,
+                    float(state["amount"]), state["item"], tx_id, tx_type,
                 )
                 if tx_id:
                     from app.services.db_backend import get_engine
@@ -101,6 +108,9 @@ def _finalize_transaction(state: AgentState) -> AgentState:
                     except Exception:
                         pass
                 state["wallet_name"] = match.get("name", "")
+                state["wallet_note"] = (
+                    wallet_backend.movement_note(updated, tx_type) if updated else ""
+                )
     except Exception:
         pass
 
@@ -109,7 +119,8 @@ def _finalize_transaction(state: AgentState) -> AgentState:
 
     try:
         comment = generate_comment(
-            state["item"], state["amount"], state["category"], state["currency"], tone
+            state["item"], state["amount"], state["category"], state["currency"],
+            tone, tx_type,
         )
     except Exception:
         comment = ""
@@ -148,13 +159,15 @@ def _finalize_transaction(state: AgentState) -> AgentState:
     state["raw_segment"] = state.get("message", "")
 
     # Append wallet note if wallet was auto-linked during _finalize_transaction
-    if state.get("wallet_name"):
+    if state.get("wallet_name") and not state.get("wallet_note"):
         try:
             from app.services import wallet_backend
             wallets = wallet_backend.list_wallets(state["user_id"]) if wallet_backend.available() else []
             matched = wallet_backend.match_wallet(wallets, state["wallet_name"]) if wallets else None
             if matched:
-                state["wallet_note"] = f"💰 Taken from {matched['name']} — ₱{wallet_backend.money(matched['balance'])} left."
+                state["wallet_note"] = wallet_backend.movement_note(
+                    matched, state.get("transaction_type")
+                )
         except Exception:
             pass
 
@@ -163,15 +176,29 @@ def _finalize_transaction(state: AgentState) -> AgentState:
 
 def query_transactions_node(state: AgentState) -> AgentState:
     from llm.query_extraction import extract_query_filters
-    from db.models import query_transactions, get_budget, get_month_spent
+    from db.models import query_transactions, get_budget, get_month_spent, get_user_categories
 
-    filters = extract_query_filters(state["message"])
+    try:
+        categories = get_user_categories(state["user_id"])
+    except Exception:
+        categories = []
+    filters = extract_query_filters(
+        state["message"], categories=categories, history=state.get("history")
+    )
 
     if filters["is_unclear"]:
-        state["response"] = (
-            "I'm not sure what category you mean — try one of your existing "
-            "categories, or ask about a specific item."
-        )
+        hint = filters.get("category_hint") or "that category"
+        if categories:
+            state["response"] = (
+                f"I couldn't match “{hint}” to a category you use. "
+                f"Your categories: {', '.join(categories)}. "
+                "Try asking about one of those, or ask about everything."
+            )
+        else:
+            state["response"] = (
+                "You don't have any categories yet — log a transaction first "
+                "(like 'coffee 150') or ask how much you spent overall."
+            )
         return state
 
     label = filters["item_hint"] or filters["category"] or "all categories"
@@ -219,7 +246,10 @@ def query_transactions_node(state: AgentState) -> AgentState:
             item_hint=filters["item_hint"],
         )
         if result["count"] == 0:
-            state["response"] = "No transactions found for that."
+            state["response"] = (
+                f"No transactions found for {category_label} in that period. "
+                "Try a wider date range, or check your categories with 'what categories do I have?'"
+            )
             return state
         lines = [f"- {t['item']}: ₱{t['amount']:.2f} ({t['category']}, {t['tx_timestamp'][:16]})" for t in result["transactions"]]
         state["response"] = f"Your {category_label} transactions:\n" + "\n".join(lines)
@@ -230,7 +260,10 @@ def query_transactions_node(state: AgentState) -> AgentState:
         start_date=filters["start_date"], end_date=filters["end_date"], item_hint=filters["item_hint"],
     )
     if result["count"] == 0:
-        state["response"] = "No transactions found for that."
+        state["response"] = (
+            f"No transactions found for {category_label} in that period. "
+            "Try a wider date range, or ask about a different category."
+        )
         return state
     state["response"] = (
         f"You spent ₱{result['total']:.2f} across {result['count']} transaction(s) in {category_label}."
@@ -242,11 +275,14 @@ def fallback_reply_node(state: AgentState) -> AgentState:
     """Handles greetings/chat — anything with no financial action."""
     tone = get_user_tone(state["user_id"])
     try:
-        state["response"] = generate_fallback_reply(state["message"], tone)
+        state["response"] = generate_fallback_reply(
+            state["message"], tone, state.get("history")
+        )
     except Exception:
         state["response"] = (
             "I didn't catch a transaction in that — try something like "
-            "'fries 100 php' and I'll log it for you."
+            "'fries 100 php' and I'll log it for you. I can also track "
+            "borrowed/lent money, set budgets, and answer spending questions."
         )
     return state
 
@@ -259,7 +295,7 @@ def budget_action_node(state: AgentState) -> AgentState:
     from llm.budget_extraction import extract_budget_action
     from db.models import set_budget, zero_budget, delete_budget
 
-    parsed = extract_budget_action(state["message"])
+    parsed = extract_budget_action(state["message"], state.get("history"))
     if parsed is None:
         state["response"] = (
             "I couldn't figure out the budget action — try 'set food budget "
@@ -293,9 +329,9 @@ def edit_transaction_node(state: AgentState) -> AgentState:
     from llm.edit_extraction import extract_edit
     from db.models import find_best_match_transaction
 
-    parsed = extract_edit(state["message"])
+    parsed = extract_edit(state["message"], state.get("history"))
     if parsed is None:
-        state["response"] = "What should I change it to? e.g. 'change coffee to ₱150' or 'delete that'."
+        state["response"] = "Which transaction should I change? Mention the item or amount, e.g. 'change coffee to ₱150' or 'delete the coffee'."
         return state
 
     if parsed["action"] == "update" and parsed["new_amount"] is None and parsed["new_category"] is None:
@@ -304,10 +340,18 @@ def edit_transaction_node(state: AgentState) -> AgentState:
 
     candidates = find_best_match_transaction(state["user_id"], parsed["item_hint"], limit=1)
     if not candidates:
-        state["response"] = "I couldn't find a matching transaction."
+        state["response"] = (
+            "I couldn't find a matching transaction. Try naming the item more "
+            "specifically, e.g. 'change the coffee from yesterday to 150'."
+        )
         return state
 
     match = candidates[0]
+    new_category = None
+    if parsed.get("new_category"):
+        from app.services.category_resolution import resolve_category
+
+        new_category = resolve_category(state["user_id"], parsed["new_category"])
 
     if parsed["action"] == "delete":
         state["pending_edit"] = {"action": "delete", "transaction_id": match["id"]}
@@ -321,13 +365,13 @@ def edit_transaction_node(state: AgentState) -> AgentState:
         "action": "update",
         "transaction_id": match["id"],
         "new_amount": parsed["new_amount"],
-        "new_category": parsed["new_category"],
+        "new_category": new_category,
     }
     changes = []
     if parsed["new_amount"]:
         changes.append(f"amount to ₱{parsed['new_amount']:.2f}")
-    if parsed["new_category"]:
-        changes.append(f"category to {parsed['new_category']}")
+    if new_category:
+        changes.append(f"category to {new_category}")
     state["response"] = (
         f"Did you mean this one — {match['item']} (₱{match['amount']:.2f}, {match['category']}) "
         f"on {match['tx_timestamp'][:16]}? I'll change {' and '.join(changes)}. Reply 'yes' to confirm."
@@ -336,13 +380,22 @@ def edit_transaction_node(state: AgentState) -> AgentState:
 
 
 def confirm_edit_node(state: AgentState) -> AgentState:
-    from db.models import update_transaction
+    from db.models import update_transaction, delete_transaction
     edit = state.get("pending_edit")
     if not edit:
         state["response"] = "There's no pending edit to confirm."
         return state
-    update_transaction(edit["transaction_id"], amount=edit["new_amount"], category=edit["new_category"])
-    state["response"] = "Updated!"
+    if edit.get("action") == "delete":
+        ok = delete_transaction(edit["transaction_id"], user_id=state["user_id"])
+        state["response"] = "Deleted!" if ok else "I couldn't find that transaction anymore."
+    else:
+        ok = update_transaction(
+            edit["transaction_id"],
+            user_id=state["user_id"],
+            amount=edit["new_amount"],
+            category=edit["new_category"],
+        )
+        state["response"] = "Updated!" if ok else "I couldn't find that transaction anymore."
     state["pending_edit"] = None
     return state
 

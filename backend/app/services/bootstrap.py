@@ -62,7 +62,7 @@ except Exception as e:
         "nonchalant", "bestie", "sarcastic", "coach", "rich tita", "kapampangan",
     ]
 
-    def run_agent(user_id: str, message: str):  # type: ignore
+    def run_agent(user_id: str, message: str, history=None):  # type: ignore
         return {
             "response": "Backend unavailable.",
             "is_purchase": False, "intent": None, "item": None, "amount": None,
@@ -88,12 +88,19 @@ except Exception as e:
         pass
 
 
-def generate_comment(item: str, amount: float, category: str, currency: str, tone: str) -> str:
+def generate_comment(
+    item: str,
+    amount: float,
+    category: str,
+    currency: str,
+    tone: str,
+    transaction_type: str = "purchase",
+) -> str:
     """Generate a tone reaction while treating neutral/default as no reaction."""
     if tone not in VALID_TONES:
         return ""
     try:
-        return _generate_comment(item, amount, category, currency, tone)
+        return _generate_comment(item, amount, category, currency, tone, transaction_type)
     except Exception as e:
         logging.exception(f"Comment generation failed: {e}")
         return ""

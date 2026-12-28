@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     item TEXT NOT NULL,
     amount REAL NOT NULL,
     category TEXT NOT NULL,
+    wallet TEXT DEFAULT '',
+    transaction_type TEXT NOT NULL DEFAULT 'purchase',
     tx_timestamp TEXT DEFAULT (datetime('now')),
     created_at TEXT DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id)

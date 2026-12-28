@@ -83,12 +83,26 @@ TONE_INSTRUCTIONS = {
 }
 
 
-def generate_comment(item: str, amount: float, category: str, currency: str, tone: str) -> str:
-    """Generates a short (1 sentence) tone-matched reaction to a logged purchase."""
+def generate_comment(
+    item: str,
+    amount: float,
+    category: str,
+    currency: str,
+    tone: str,
+    transaction_type: str = "purchase",
+) -> str:
+    """Generates a short (2-3 sentence) tone-matched reaction to a logged money movement."""
     if tone not in TONE_INSTRUCTIONS:
         tone = "neutral"
 
     symbol = "₱" if currency == "PHP" else "$"
+    action = {
+        "received": "received",
+        "borrowed": "borrowed",
+        "lent": "lent",
+        "given": "gave away",
+        "purchase": "bought",
+    }.get(transaction_type or "purchase", "logged")
 
     client = get_client()
     response = client.chat.completions.create(
@@ -98,7 +112,7 @@ def generate_comment(item: str, amount: float, category: str, currency: str, ton
                 "role": "system",
                 "content": (
                     f"You write a short, conversational reaction (2-3 sentences) to a "
-                    f"purchase someone just logged in their budget tracker. "
+                    f"money movement someone just logged in their budget tracker. "
                     f"{TONE_INSTRUCTIONS[tone]} "
                     f"Never mention that you are an AI. Don't give financial advice — "
                     f"just react naturally, like a friend would based on the tone."
@@ -106,7 +120,10 @@ def generate_comment(item: str, amount: float, category: str, currency: str, ton
             },
             {
                 "role": "user",
-                "content": f"They just bought: {item} for {symbol}{amount:.2f} (category: {category})",
+                "content": (
+                    f"They just logged that they {action}: {item} for "
+                    f"{symbol}{amount:.2f} (category: {category})"
+                ),
             },
         ],
         #reasoning_effort="low",
@@ -114,12 +131,14 @@ def generate_comment(item: str, amount: float, category: str, currency: str, ton
     )
     return response.choices[0].message.content.strip()
 
-def generate_fallback_reply(message: str, tone: str) -> str:
+def generate_fallback_reply(message: str, tone: str, history: list[dict] | None = None) -> str:
     """Generates a short, polite conversational reply for non-purchase
-    messages (greetings, questions, etc.), then reminds the user what
-    the app is for."""
+    messages (greetings, questions, unsupported requests), then tells the
+    user plainly what Purch can and cannot do."""
     if tone not in TONE_INSTRUCTIONS:
         tone = "neutral"
+
+    from llm.context import user_content
 
     client = get_client()
     response = client.chat.completions.create(
@@ -128,14 +147,21 @@ def generate_fallback_reply(message: str, tone: str) -> str:
             {
                 "role": "system",
                 "content": (
-                    f"You are a budget tracker chat assistant. The user just sent a "
-                    f"message that isn't a purchase to log. Reply briefly and politely "
-                    f"to what they said (2-3 short sentence), then remind them they can "
-                    f"log a purchase like 'coffee PHP 250'. Keep the whole reply under 30 words. "
+                    "You are Purch, a personal budget tracker chat assistant. "
+                    "Reply briefly and politely to the user's message in their tone "
+                    "(2-3 short sentences), using recent conversation context when "
+                    "relevant. If they made a financial request you cannot handle "
+                    "(e.g. investing, bank transfers, recurring subscriptions, editing "
+                    "a wallet from chat), say plainly that Purch cannot do that yet, "
+                    "then name the closest thing it can do. Otherwise remind them "
+                    "they can log a purchase or income like 'coffee 150', track "
+                    "borrowed/lent money, set budgets like 'set food budget to 3000', "
+                    "or ask about spending and wallet balances. Keep the whole reply "
+                    "under 45 words. Never invent financial numbers. "
                     f"{TONE_INSTRUCTIONS[tone]}"
                 ),
             },
-            {"role": "user", "content": message},
+            {"role": "user", "content": user_content(message, history)},
         ],
         #reasoning_effort="low",
         max_tokens=160,

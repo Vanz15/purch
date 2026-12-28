@@ -144,9 +144,12 @@ async def update_transaction(
     by the user_id scoping inside pg_update_transaction."""
     if not backend.is_postgres():
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
+    if body.item is None and body.amount is None and body.category is None:
+        raise HTTPException(status_code=400, detail="Nothing to update.")
     try:
-        backend.update_transaction(
-            tx_id=transaction_id,
+        updated = backend.update_transaction(
+            transaction_id,
+            user_id=user_id,
             item=body.item,
             amount=body.amount,
             category=body.category,
@@ -157,6 +160,8 @@ async def update_transaction(
     except Exception as e:  # pragma: no cover - defensive
         logger.exception(f"transaction update failed: {e}")
         raise HTTPException(status_code=500, detail="Could not update transaction.")
+    if not updated:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
     return {"ok": True}
 
 
@@ -168,9 +173,11 @@ async def delete_transaction(
     if not backend.is_postgres():
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
     try:
-        backend.delete_transaction(tx_id=transaction_id)
+        deleted = backend.delete_transaction(transaction_id, user_id=user_id)
         _invalidate_analytics_cache(user_id)
     except Exception as e:  # pragma: no cover - defensive
         logger.exception(f"transaction delete failed: {e}")
         raise HTTPException(status_code=500, detail="Could not delete transaction.")
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
     return {"ok": True}

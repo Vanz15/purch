@@ -97,6 +97,13 @@ ACTION TYPES:
 - chat: greetings, small talk, or anything with no financial action.
 
 RULES:
+0. Understand casual, messy, or mixed-language messages (English, Taglish,
+   Filipino, typos, shorthand like "k" for thousand or "₱", missing
+   punctuation). If recent conversation makes a short follow-up clear
+   ("that one", "make it 150", "from my gcash"), use that context. If a
+   financial request is genuinely unsupported (e.g. investing, recurring
+   subscriptions, bank transfers), classify it as `chat` so the reply can
+   say plainly what Purch can't do and what it can do instead.
 1. Most messages are ONE action. Only produce multiple actions when the
    message clearly names multiple distinct things to do — connected by
    "and", "also", "then", commas, or separate sentences.
@@ -143,7 +150,10 @@ Always call decompose_message.
 """
 
 
-def decompose_message(message: str) -> list[dict]:
+from llm.context import user_content
+
+
+def decompose_message(message: str, history: list[dict] | None = None) -> list[dict]:
     """Splits a raw message into an ordered list of {action_type, raw_segment}
     dicts. Falls back to a single 'chat' action on any classification
     failure so the caller always has at least one action to dispatch."""
@@ -153,7 +163,7 @@ def decompose_message(message: str) -> list[dict]:
             model=THINKING_MODEL,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": message},
+                {"role": "user", "content": user_content(message, history)},
             ],
             tools=[DECOMPOSE_TOOL],
             tool_choice={"type": "function", "function": {"name": "decompose_message"}},

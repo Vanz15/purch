@@ -248,8 +248,17 @@ export default function ChatPage() {
       };
       setMessages((m) => [...m, userMsg]);
       try {
+        const requestId =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
         const res = await api.chat.send({
           message: value,
+          history: messages.slice(-6).map((m) => ({
+            role: m.role === "user" ? "user" : "assistant",
+            content: m.text,
+          })),
+          client_request_id: requestId,
           pending_wallet: pendingWallet,
           wallet_choices: walletChoices,
           awaiting_wallet: awaitingWallet,
@@ -279,7 +288,7 @@ export default function ChatPage() {
         setBusy(false);
       }
     },
-    [draft, busy, awaitingWallet, pendingWallet, walletChoices]
+    [draft, busy, awaitingWallet, pendingWallet, walletChoices, messages]
   );
 
   async function chooseWallet(id: number) {

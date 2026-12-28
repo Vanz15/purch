@@ -39,6 +39,34 @@ _PG_URL_RAW: str | None = os.getenv("REFLEX_DB_URL") or os.getenv("DB_URL")
 USE_POSTGRES: bool = bool(_PG_URL_RAW)
 
 _engine: Engine | None = None
+INFLOW_TYPES = ("received", "borrowed")
+VALID_TRANSACTION_TYPES = ("purchase", "given", "received", "lent", "borrowed")
+_type_column_cache: dict[int, bool] = {}
+
+
+def _normalize_transaction_type(value: object) -> str:
+    tx_type = str(value or "purchase").strip().lower()
+    return tx_type if tx_type in VALID_TRANSACTION_TYPES else "purchase"
+
+
+def supports_transaction_type(engine: Engine | None = None) -> bool:
+    """True when `transactions.transaction_type` exists (after migration)."""
+    try:
+        engine = engine or get_engine()
+    except Exception:
+        return False
+    key = id(engine)
+    if key in _type_column_cache:
+        return _type_column_cache[key]
+    try:
+        from sqlalchemy import inspect
+
+        columns = {str(c.get("name")) for c in inspect(engine).get_columns("transactions")}
+        ok = "transaction_type" in columns
+    except Exception:
+        ok = False
+    _type_column_cache[key] = ok
+    return ok
 
 
 def _normalize_url(url: str) -> str:
@@ -162,6 +190,8 @@ def pg_insert_transaction(
     amount: float,
     category: str,
     tx_date: Optional[str] = None,
+    wallet: Optional[str] = None,
+    transaction_type: str = "purchase",
 ) -> int:
     if amount is None or float(amount) <= 0:
         raise ValueError(f"amount must be positive, got {amount}")
@@ -169,6 +199,7 @@ def pg_insert_transaction(
         raise ValueError("item and category cannot be empty")
 
     engine = get_engine()
+    tx_type = _normalize_transaction_type(transaction_type)
     params: dict[str, object] = {
         "user_id": user_id,
         "raw_text": raw_text,
@@ -176,22 +207,20 @@ def pg_insert_transaction(
         "amount": float(amount),
         "category": category,
     }
+    columns = ["user_id", "raw_text", "item", "amount", "category"]
+    values = [":user_id", ":raw_text", ":item", ":amount", ":category"]
+    if supports_transaction_type(engine):
+        columns.append("transaction_type")
+        values.append(":transaction_type")
+        params["transaction_type"] = tx_type
     if tx_date:
+        columns.append("tx_timestamp")
+        values.append("(:ts)::timestamp")
         params["ts"] = f"{tx_date} 12:00:00"
-        sql = (
-            "INSERT INTO transactions "
-            "(user_id, raw_text, item, amount, category, tx_timestamp) "
-            "VALUES (:user_id, :raw_text, :item, :amount, :category, "
-            "(:ts)::timestamp) "
-            "RETURNING id"
-        )
-    else:
-        sql = (
-            "INSERT INTO transactions "
-            "(user_id, raw_text, item, amount, category) "
-            "VALUES (:user_id, :raw_text, :item, :amount, :category) "
-            "RETURNING id"
-        )
+    sql = (
+        "INSERT INTO transactions (" + ", ".join(columns) + ") "
+        "VALUES (" + ", ".join(values) + ") RETURNING id"
+    )
     with engine.begin() as conn:
         row = conn.execute(text(sql), params).first()
     if row is None:
@@ -259,6 +288,8 @@ def pg_query_transactions(
     WHERE clause; every value goes through bound parameters."""
     where = ["user_id = :uid"]
     params: dict[str, object] = {"uid": user_id}
+    if supports_transaction_type(get_engine()):
+        where.append("transaction_type NOT IN ('received', 'borrowed')")
 
     if item_hint:
         where.append("item ILIKE :hint")
@@ -350,12 +381,18 @@ def pg_get_budget(
 def pg_get_month_spent(user_id: str, category: str) -> float:
     start_of_month = date.today().replace(day=1).isoformat()
     engine = get_engine()
+    type_filter = (
+        " AND transaction_type NOT IN ('received', 'borrowed')"
+        if supports_transaction_type(engine)
+        else ""
+    )
     with engine.begin() as conn:
         row = conn.execute(
             text(
                 "SELECT COALESCE(SUM(amount), 0) FROM transactions "
                 "WHERE user_id = :uid AND category = :cat "
                 "AND tx_timestamp >= (:som)::timestamp"
+                + type_filter
             ),
             {"uid": user_id, "cat": category, "som": start_of_month},
         ).first()
@@ -414,15 +451,18 @@ def pg_find_best_match_transaction(
 
 def pg_update_transaction(
     tx_id: int,
+    user_id: str,
     item: Optional[str] = None,
     amount: Optional[float] = None,
     category: Optional[str] = None,
-) -> None:
+) -> bool:
     if amount is not None and float(amount) <= 0:
         raise ValueError("amount must be positive")
+    if not user_id:
+        return False
 
     sets: list[str] = []
-    params: dict[str, object] = {"id": int(tx_id)}
+    params: dict[str, object] = {"id": int(tx_id), "uid": user_id}
     if item is not None:
         sets.append("item = :item")
         params["item"] = item
@@ -433,20 +473,27 @@ def pg_update_transaction(
         sets.append("category = :category")
         params["category"] = category
     if not sets:
-        return
-    sql = "UPDATE transactions SET " + ", ".join(sets) + " WHERE id = :id"
+        return False
+    sql = (
+        "UPDATE transactions SET " + ", ".join(sets)
+        + " WHERE id = :id AND user_id = :uid"
+    )
     engine = get_engine()
     with engine.begin() as conn:
-        conn.execute(text(sql), params)
+        result = conn.execute(text(sql), params)
+        return result.rowcount > 0
 
 
-def pg_delete_transaction(tx_id: int) -> None:
+def pg_delete_transaction(tx_id: int, user_id: str) -> bool:
+    if not user_id:
+        return False
     engine = get_engine()
     with engine.begin() as conn:
-        conn.execute(
-            text("DELETE FROM transactions WHERE id = :id"),
-            {"id": int(tx_id)},
+        result = conn.execute(
+            text("DELETE FROM transactions WHERE id = :id AND user_id = :uid"),
+            {"id": int(tx_id), "uid": user_id},
         )
+        return result.rowcount > 0
 
 
 def pg_log_interaction(
@@ -486,6 +533,11 @@ def pg_get_all_budgets_and_spending(
     """One-pass fetch of {category: {limit, spent}} for every category."""
     start_of_month = date.today().replace(day=1).isoformat()
     engine = get_engine()
+    type_filter = (
+        " AND transaction_type NOT IN ('received', 'borrowed')"
+        if supports_transaction_type(engine)
+        else ""
+    )
     with engine.begin() as conn:
         budget_rows = conn.execute(
             text(
@@ -499,8 +551,9 @@ def pg_get_all_budgets_and_spending(
                 "SELECT category, COALESCE(SUM(amount), 0) AS total "
                 "FROM transactions "
                 "WHERE user_id = :uid "
-                "AND tx_timestamp >= (:som)::timestamp "
-                "GROUP BY category"
+                "AND tx_timestamp >= (:som)::timestamp"
+                + type_filter
+                + " GROUP BY category"
             ),
             {"uid": user_id, "som": start_of_month},
         ).all()

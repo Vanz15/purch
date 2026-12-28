@@ -84,32 +84,38 @@ def get_user_categories(user_id: str) -> list[str]:
 # ── Transactions ──────────────────────────────────────────────────────
 
 def insert_transaction(user_id: str, raw_text: str, item: str, amount: float,
-                       category: str, tx_date: str = None, wallet: str = None) -> int:
+                       category: str, tx_date: str = None, wallet: str = None,
+                       transaction_type: str = "purchase") -> int:
     if amount <= 0:
         raise ValueError(f"amount must be positive, got {amount}")
     if not item or not category:
         raise ValueError("item and category cannot be empty")
 
+    from app.services.db_backend import (
+        _normalize_transaction_type,
+        supports_transaction_type,
+    )
+
     engine = _get_engine()
+    tx_type = _normalize_transaction_type(transaction_type)
+    include_type = supports_transaction_type(engine)
+    cols = "user_id, raw_text, item, amount, category, wallet"
+    vals = ":uid, :raw, :item, :amount, :cat, :wallet"
+    params = {"uid": user_id, "raw": raw_text, "item": item, "amount": amount,
+              "cat": category, "wallet": wallet or ""}
+    if include_type:
+        cols += ", transaction_type"
+        vals += ", :tx_type"
+        params["tx_type"] = tx_type
+    if tx_date:
+        cols += ", tx_timestamp"
+        vals += ", :ts"
+        params["ts"] = f"{tx_date} 12:00:00"
     with engine.begin() as conn:
-        if tx_date:
-            result = conn.execute(
-                text(
-                    "INSERT INTO transactions (user_id, raw_text, item, amount, category, wallet, tx_timestamp) "
-                    "VALUES (:uid, :raw, :item, :amount, :cat, :wallet, :ts) RETURNING id"
-                ),
-                {"uid": user_id, "raw": raw_text, "item": item, "amount": amount,
-                 "cat": category, "wallet": wallet or "", "ts": f"{tx_date} 12:00:00"},
-            )
-        else:
-            result = conn.execute(
-                text(
-                    "INSERT INTO transactions (user_id, raw_text, item, amount, category, wallet) "
-                    "VALUES (:uid, :raw, :item, :amount, :cat, :wallet) RETURNING id"
-                ),
-                {"uid": user_id, "raw": raw_text, "item": item, "amount": amount,
-                 "cat": category, "wallet": wallet or ""},
-            )
+        result = conn.execute(
+            text(f"INSERT INTO transactions ({cols}) VALUES ({vals}) RETURNING id"),
+            params,
+        )
         return result.scalar()
 
 
@@ -131,10 +137,14 @@ def get_recent_transactions(user_id: str, limit: int = 10):
 def query_transactions(user_id: str, category: str = None, category_mode: str = "include",
                        start_date: str = None, end_date: str = None, limit: int = None,
                        item_hint: str = None):
+    from app.services.db_backend import supports_transaction_type
+
     engine = _get_engine()
     with engine.begin() as conn:
         query = "SELECT item, amount, category, tx_timestamp FROM transactions WHERE user_id = :uid"
         params = {"uid": user_id}
+        if supports_transaction_type(engine):
+            query += " AND transaction_type NOT IN ('received', 'borrowed')"
 
         if item_hint:
             query += " AND item LIKE :item_hint"
@@ -160,11 +170,11 @@ def query_transactions(user_id: str, category: str = None, category_mode: str = 
         return [dict(row._mapping) for row in rows]
 
 
-def update_transaction(user_id: str, tx_id: int, **fields) -> bool:
-    """Update specific fields of a transaction. Returns True if updated."""
+def update_transaction(tx_id: int, user_id: str, **fields) -> bool:
+    """Update specific fields of a transaction the user owns. Returns True if updated."""
     allowed = {"item", "amount", "category"}
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
-    if not updates:
+    if not updates or not user_id:
         return False
 
     engine = _get_engine()
@@ -178,7 +188,9 @@ def update_transaction(user_id: str, tx_id: int, **fields) -> bool:
         return result.rowcount > 0
 
 
-def delete_transaction(user_id: str, tx_id: int) -> bool:
+def delete_transaction(tx_id: int, user_id: str) -> bool:
+    if not user_id:
+        return False
     engine = _get_engine()
     with engine.begin() as conn:
         result = conn.execute(
@@ -214,13 +226,21 @@ def set_user_tone(user_id: str, tone: str):
 
 def get_month_spent(user_id: str, category: str) -> float:
     """Total spent this calendar month for a category."""
+    from app.services.db_backend import supports_transaction_type
+
     engine = _get_engine()
+    type_filter = (
+        " AND transaction_type NOT IN ('received', 'borrowed')"
+        if supports_transaction_type(engine)
+        else ""
+    )
     with engine.begin() as conn:
         row = conn.execute(
             text(
                 "SELECT COALESCE(SUM(amount), 0) FROM transactions "
                 "WHERE user_id = :uid AND category = :cat "
                 "AND tx_timestamp >= date_trunc('month', now())"
+                + type_filter
             ),
             {"uid": user_id, "cat": category},
         ).fetchone()

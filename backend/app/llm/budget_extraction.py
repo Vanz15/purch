@@ -63,7 +63,10 @@ category_hint is free text — say what the category plainly sounds like
 """
 
 
-def extract_budget_action(message: str) -> dict | None:
+from llm.context import user_content
+
+
+def extract_budget_action(message: str, history: list[dict] | None = None) -> dict | None:
     """Returns {category_hint, action, limit_amount} or None on failure.
     limit_amount is only meaningful when action == 'set'."""
     client = get_client()
@@ -72,7 +75,7 @@ def extract_budget_action(message: str) -> dict | None:
             model=THINKING_MODEL,
             messages=[
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": message},
+                {"role": "user", "content": user_content(message, history)},
             ],
             tools=[BUDGET_ACTION_TOOL],
             tool_choice={"type": "function", "function": {"name": "extract_budget_action"}},

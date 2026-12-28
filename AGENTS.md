@@ -1,6 +1,6 @@
 # Purch
 
-Chat-based budget tracker. `frontend/` is Next.js on Vercel, `backend/` is FastAPI on Render, Supabase holds the data and logins. Setup is in `README.md`.
+Chat-based budget tracker. `frontend/` is Next.js on Vercel, `backend/` is FastAPI on Vercel, Supabase holds the data and logins. Setup is in `README.md`.
 
 ## Verify
 
@@ -16,6 +16,6 @@ Chat-based budget tracker. `frontend/` is Next.js on Vercel, `backend/` is FastA
 - Balances and totals come from the database. A model never calculates them.
 - `backend/smoke_test.py` and `backend/verify_phase3.py` write to the configured database. Never run them against production.
 - `backend/app/services/db_backend.py` replaces functions in `db/models.py` at startup. Change both, or the edit has no effect.
-- Do not rename `REFLEX_DB_URL`. The Render deployment uses it.
+- Do not rename `REFLEX_DB_URL`. The Vercel backend deployment uses it.
 - Read `frontend/AGENTS.md` before writing Next.js code.
-- No push, deploy or production write unless the user asks. `vercel-migration` is the production branch.
+- No push, deploy or production write unless the user asks. `vercel-migration` is the production branch; frontend and backend are separate Vercel projects with env vars set in the Vercel dashboard.

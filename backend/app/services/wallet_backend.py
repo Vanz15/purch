@@ -497,6 +497,79 @@ def set_archived(user_id: str, wallet_id: int, archived: bool) -> None:
         )
 
 
+INFLOW_TRANSACTION_TYPES = ("received", "borrowed")
+
+
+def is_inflow(transaction_type: object) -> bool:
+    return str(transaction_type or "purchase").strip().lower() in INFLOW_TRANSACTION_TYPES
+
+
+def movement_note(wallet: dict, transaction_type: object = "purchase") -> str:
+    balance = money(wallet["balance"])
+    if is_inflow(transaction_type):
+        return f"💰 Added to {wallet['name']} — ₱{balance} balance."
+    return f"💰 Taken from {wallet['name']} — ₱{balance} left."
+
+
+def apply_transaction(
+    user_id: str,
+    wallet_id: int,
+    amount: float,
+    description: str,
+    transaction_id: int | None = None,
+    transaction_type: object = "purchase",
+) -> dict | None:
+    """Apply an outflow (subtract) or inflow (add) to a wallet and write the
+    ledger entry. Returns the updated wallet dict or None on failure."""
+    amount = abs(float(amount or 0.0))
+    if amount <= 0:
+        return None
+    engine = _engine()
+    if engine is None:
+        return None
+    inflow = is_inflow(transaction_type)
+    delta = amount if inflow else -amount
+    entry_type = "income" if inflow else "purchase"
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        owned = conn.execute(
+            text("SELECT id FROM wallets WHERE id = :id AND user_id = :uid"),
+            {"id": int(wallet_id), "uid": user_id},
+        ).first()
+        if owned is None:
+            return None
+        conn.execute(
+            text(
+                "UPDATE wallets SET balance = balance + :delta, "
+                "updated_at = :ts WHERE id = :id AND user_id = :uid"
+            ),
+            {
+                "delta": delta,
+                "ts": now,
+                "id": int(wallet_id),
+                "uid": user_id,
+            },
+        )
+        conn.execute(
+            text(
+                "INSERT INTO wallet_ledger "
+                "(wallet_id, user_id, transaction_id, amount_delta, "
+                "entry_type, description, created_at) VALUES "
+                "(:wid, :uid, :txid, :delta, :etype, :desc, :ts)"
+            ),
+            {
+                "wid": int(wallet_id),
+                "uid": user_id,
+                "txid": int(transaction_id) if transaction_id else None,
+                "delta": delta,
+                "etype": entry_type,
+                "desc": (description or ("Income" if inflow else "Purchase"))[:180],
+                "ts": now,
+            },
+        )
+    return get_wallet(user_id, wallet_id)
+
+
 def apply_purchase(
     user_id: str,
     wallet_id: int,
@@ -508,49 +581,9 @@ def apply_purchase(
 
     Returns the wallet dict (with its new balance) or None on failure.
     """
-    amount = abs(float(amount or 0.0))
-    if amount <= 0:
-        return None
-    engine = _engine()
-    if engine is None:
-        return None
-    now = datetime.utcnow()
-    with engine.begin() as conn:
-        owned = conn.execute(
-            text("SELECT id FROM wallets WHERE id = :id AND user_id = :uid"),
-            {"id": int(wallet_id), "uid": user_id},
-        ).first()
-        if owned is None:
-            return None
-        conn.execute(
-            text(
-                "UPDATE wallets SET balance = balance - :amt, "
-                "updated_at = :ts WHERE id = :id AND user_id = :uid"
-            ),
-            {
-                "amt": amount,
-                "ts": now,
-                "id": int(wallet_id),
-                "uid": user_id,
-            },
-        )
-        conn.execute(
-            text(
-                "INSERT INTO wallet_ledger "
-                "(wallet_id, user_id, transaction_id, amount_delta, "
-                "entry_type, description, created_at) VALUES "
-                "(:wid, :uid, :txid, :delta, 'purchase', :desc, :ts)"
-            ),
-            {
-                "wid": int(wallet_id),
-                "uid": user_id,
-                "txid": int(transaction_id) if transaction_id else None,
-                "delta": -amount,
-                "desc": (description or "Purchase")[:180],
-                "ts": now,
-            },
-        )
-    return get_wallet(user_id, wallet_id)
+    return apply_transaction(
+        user_id, wallet_id, amount, description, transaction_id, "purchase"
+    )
 
 
 def recent_ledger(user_id: str, wallet_id: int, limit: int = 5) -> list[dict]:

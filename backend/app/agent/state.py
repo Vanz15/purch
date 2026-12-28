@@ -22,3 +22,4 @@ class AgentState(TypedDict):
     pending_conversion: Optional[dict]
     tx_date: Optional[str]
     budget_action: Optional[str]      # set / zero / delete — for budget actions
+    history: Optional[list[dict]]    # recent chat turns for context
