@@ -101,3 +101,10 @@
 - Cold-start handling: lib/api.ts tracks network activity (subscribeNet/getNetActivity; begin/end around authedFetch and whole retryFetch loop). retryFetch GETs now attempt up to 9 times with 0.8s→10s backoff (~52s) on network errors / 408 / 5xx, riding out Render 502 bursts; 4xx still fail fast.
 - components/ServerWakeOverlay.tsx mounted in root layout: hidden until any API request has been pending 4.2s; then spinner ring around the thinking pouch + stages: 0–9s "Fetching data…", 9–26s "Waking up the server…" (copy explains the free server sleeps and first load can take up to a minute), 26s+ "Personalizing your experience…" (loading profile, wallets, budgets, recent spending), step dots + elapsed seconds, fades out when requests finish. Reduced motion supported.
 - Sample board verified via html_preview (0 console errors). Frontend only; backend live still 006 until v008 is manually deployed.
+
+## 2026-12-28 — 014 Use uploaded pouch artwork as mascot + website app icon
+
+- Website app icon now comes from the user's uploaded pouch illustration: cropped the tile interior (170,170 684x684) and generated public/icon-512.png, icon-192.png, apple-icon.png (180) and mascot.webp (384, 8.9KB). Removed public/icon.svg; layout icons metadata and manifest now reference only PNGs (manifest background #faf6f1, 192/512 icons).
+- PouchMascot.tsx rewritten (same API: mood, size, className, label) to render mascot.webp inside a cream rounded tile instead of the hand-drawn SVG. Moods are now expressed by motion in CSS: idle bob, curious tilt, thinking wobble, happy bounce, alert shake, oops droop + desaturate. Old SVG face CSS removed. Chat (empty state, header face, per-answer avatar, thinking bubble) and cold-start wake overlay pick up the new art automatically.
+- In-app brand marks stay the reverted old "P" circles. No backend changes (live 008).
+- Preview board (purch-pouch-assets-sample.html) verified with html_preview, 0 console errors; the bottom "Stages:" note was removed from the board.
