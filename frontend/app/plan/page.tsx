@@ -257,6 +257,10 @@ export default function PlanPage() {
               <span className="flex-1 text-[13px] font-medium">Manage accounts (wallets)</span>
               <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
             </Link>
+            <Link href="/onboarding" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="flex-1 text-[13px] font-medium">Redo setup questions</span>
+              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
+            </Link>
             <button type="button" onClick={signOut} className="m-row w-full bg-transparent text-left text-[13px] font-medium text-[#c2410c]">Sign out</button>
           </div>
         </section>
