@@ -58,6 +58,8 @@ def get_client():
             _client = OpenAI(
                 api_key=opencode_key,
                 base_url=(os.getenv("OPENCODE_BASE_URL") or _OPENCODE_DEFAULT_BASE_URL).strip(),
+                timeout=45.0,
+                max_retries=0,  # our wrapper handles bounded retries/fallbacks
                 default_headers={
                     "User-Agent": "purch-budget-tracker/1.0",
                     "x-opencode-session": _OPENCODE_SESSION,
@@ -72,5 +74,5 @@ def get_client():
                     "OPENCODE_API_KEY (or GROQ_API_KEY) not found. "
                     "Make sure it's set in your .env file."
                 )
-            _client = Groq(api_key=api_key)
+            _client = Groq(api_key=api_key, timeout=45.0, max_retries=0)
     return _client

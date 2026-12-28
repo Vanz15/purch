@@ -135,3 +135,13 @@
 - /health now reports llm provider + model so env setup can be verified. Fallback exception copy is honest ("Couldn't reach the advisor just now…"). FastAPI version 011.
 - Frontend: retryFetch treats storage-not-ready 503s (chat tables missing) as non-retryable; chat page disables cloud chat sync for the rest of the page load after first failure (stops PUT/GET 503 spam seen in Render logs).
 - ACTION REQUIRED: add OPENCODE_API_KEY (from opencode.ai/console) to Render purch-api Environment, and run docs/migrations/2026-12-29_chat_threads_and_asks.sql in Supabase SQL editor. Tests: 70 passed, 25 skipped; frontend build passes.
+
+## 2026-12-29 — 018 Faster AI replies (fewer sequential LLM calls)
+
+- New agent/fast_path.py: local single-intent router runs before decompose_message in graph.run_agent. Greetings/small talk → chat; advice questions (should I / can I afford / worth it / what do you think / how do I save / ok ba / sulit ba) → advice; simple parking-lot purchases ("coffee 150 gcash", "log breakfast 99", "fries 100 php") → log_transaction; set/remove/delete budget → budget actions; query openers (how much / what did I spend / show / list ...) → query_transactions; wallet commands the local wallet_actions parser already understands → wallet_action (zero LLM calls). Anything multi-clause (and/then/;/newline) or ambiguous returns None → normal LLM decomposer. Cuts common chat from 2 sequential LLM calls to 1 (and simple wallet ops to 0).
+- Removed the extra tone-comment LLM call after logging transactions (nodes._finalize_transaction and chat.py currency-conversion path): terse confirmation only. Saves a full call whenever a stored tone was set.
+- advisor_context budgets now use the Postgres one-query get_all_budgets_and_spending helper when present (falls back to per-category lookups), instead of 2 queries per category; query_transactions dict/list shapes handled.
+- LLM client: OpenAI/Groq SDK timeout 45s, max_retries=0 (wrapper owns bounded retries); llm/context now keeps last 10 history messages at 260 chars each.
+- /api/chat logs "chat handled in X.XXs (mood=…, error=…)" (no user content) for latency checks in Render logs.
+- Optional speed knob: set LLM_MODEL=deepseek-v4.1-flash-fast in Render env (listed among OpenCode Go models) to use the fast variant; default stays deepseek-v4.1-flash.
+- Tests: tests/test_fast_path.py (routing matrix, wallet fast path, graph skips decompose). 74 passed, 25 skipped. FastAPI version 012.

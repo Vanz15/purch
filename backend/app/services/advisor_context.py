@@ -153,26 +153,39 @@ def _budget_lines(user_id: str) -> list[str]:
                 ]
             except Exception:
                 names = []
-        parts: list[str] = []
-        seen: set[str] = set()
-        for name in names[:14]:
-            if not name or name in seen:
-                continue
-            seen.add(name)
+        unique = [str(n) for n in dict.fromkeys(names) if n][:14]
+        # Postgres exposes a one-query batch helper; fall back to per-category
+        # lookups on SQLite / older layers.
+        import db.models as _models
+
+        bulk = getattr(_models, "get_all_budgets_and_spending", None)
+        pairs: list[tuple[str, float, float]] = []
+        if callable(bulk):
             try:
-                limit = get_budget(user_id, name)
-                if not limit:
-                    continue
-                spent = float(get_month_spent(user_id, name) or 0)
-                remaining = float(limit) - spent
-                tail = (
-                    f"{_peso(remaining)} left"
-                    if remaining >= 0
-                    else f"OVER by {_peso(-remaining)}"
-                )
-                parts.append(f"{name} {_peso(spent)} of {_peso(limit)} ({tail})")
+                data = bulk(user_id, unique) or {}
+                for name in unique:
+                    info = data.get(name) or {}
+                    limit = info.get("limit")
+                    if not limit:
+                        continue
+                    pairs.append((name, float(limit), float(info.get("spent") or 0)))
             except Exception:
-                continue
+                pairs = []
+        if not pairs:
+            for name in unique:
+                try:
+                    limit = get_budget(user_id, name)
+                    if not limit:
+                        continue
+                    spent = float(get_month_spent(user_id, name) or 0)
+                    pairs.append((name, float(limit), spent))
+                except Exception:
+                    continue
+        parts: list[str] = []
+        for name, limit, spent in pairs:
+            remaining = limit - spent
+            tail = f"{_peso(remaining)} left" if remaining >= 0 else f"OVER by {_peso(-remaining)}"
+            parts.append(f"{name} {_peso(spent)} of {_peso(limit)} ({tail})")
         if parts:
             return ["CATEGORY BUDGETS (this month, spent of limit): " + "; ".join(parts) + "."]
     except Exception as exc:  # pragma: no cover

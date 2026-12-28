@@ -119,15 +119,9 @@ def _finalize_transaction(state: AgentState) -> AgentState:
         pass
 
     symbol = "₱" if state["currency"] == "PHP" else "$"
-    tone = get_user_tone(state["user_id"])
-
-    try:
-        comment = generate_comment(
-            state["item"], state["amount"], state["category"], state["currency"],
-            tone, tx_type,
-        )
-    except Exception:
-        comment = ""
+    # No extra LLM call for a tone comment: the terse confirmation below is the
+    # whole reply, which keeps logging fast (one LLM call instead of two/three).
+    comment = ""
 
     from datetime import date
     date_note = ""

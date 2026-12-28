@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-MAX_HISTORY_TURNS = 6
-MAX_TURN_CHARS = 280
+MAX_HISTORY_TURNS = 10
+MAX_TURN_CHARS = 260
 
 
 def format_history(history: list[dict] | None, max_turns: int = MAX_HISTORY_TURNS) -> str:

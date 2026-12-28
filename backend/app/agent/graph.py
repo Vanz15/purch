@@ -19,6 +19,7 @@ UI. If you add a new action type, make sure any state chat.py depends on
 is copied over in _merge_into_final too.
 """
 from llm.decompose import decompose_message
+from agent.fast_path import fast_actions
 from agent.state import AgentState
 from agent.nodes import (
     log_transaction_node,
@@ -106,7 +107,14 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
 
 
 def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> dict:
-    actions = decompose_message(message, history)
+    # Fast path: skip the LLM decomposer for obvious single-intent messages
+    # (greetings, advice questions, simple purchases, wallet/budget commands).
+    try:
+        actions = fast_actions(user_id, message)
+    except Exception:
+        actions = None
+    if not actions:
+        actions = decompose_message(message, history)
     responses: list[str] = []
 
     final: dict = {

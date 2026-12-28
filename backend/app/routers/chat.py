@@ -490,6 +490,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     prompt = (req.message or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="Type something first — even 'coffee 150' works.")
+    started_at = time.perf_counter()
 
     # ---- AI ask rate limit: 50 per rolling 5 hours, 200 per rolling day ----
     allowed, usage = rate_limit.consume(user_id)
@@ -544,15 +545,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                     "transaction_type": "purchase",
                 }
                 _invalidate_analytics_cache(user_id)
-                tone = backend.get_user_tone(user_id)
-                try:
-                    comment = backend.generate_comment(item, php_amount, category, "PHP", tone)
-                except Exception as e:
-                    logger.exception(f"Comment generation failed: {e}")
-                    comment = ""
                 response_text = f"Logged: {item} — ₱{php_amount:.2f} ({category})"
-                if comment:
-                    response_text += f"\n\n{comment}"
                 meta = f"{category} • ₱{php_amount:.0f} • Today"
                 ctx.pending_conversion = None
                 conv_reply = (response_text, meta, False)
@@ -750,6 +743,8 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     )
     if not fatal_error:
         _store_reply(user_id, req.client_request_id, reply.model_dump())
+    # Latency diagnostics (no user content): easy to grep in Render logs.
+    logger.info("chat handled in %.2fs (mood=%s, error=%s)", time.perf_counter() - started_at, mood, fatal_error)
     return reply
 
 

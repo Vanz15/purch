@@ -1,0 +1,136 @@
+"""Local fast-path router: recognises common single-intent messages without
+spending an LLM call on the multi-action decomposer.
+
+Why: every chat message used to cost two sequential LLM calls (decompose →
+handler extractor/advisor). Most messages are one obvious intent, so we route
+them directly here and only fall back to the LLM decomposer when unsure
+(multi-clause messages, unusual wording, questions we don't recognise).
+
+Conservative by design: anything ambiguous returns None → normal decompose.
+"""
+
+from __future__ import annotations
+
+import re
+
+from app.services.wallet_actions import parse_wallet_action
+
+_GREETING_RE = re.compile(
+    r"^(?:hi+|hello+|hey+|yo+|sup|howdy|good\s+(?:morning|afternoon|evening)|"
+    r"kamusta|musta|kumusta|thanks|thank\s+you|salamat|ok(?:ay)?|nice|cool)"
+    r"(?:[\s,!.]*(?:there|po|vanz|purch|advisor|buddy))*[\s!.,?]*$",
+    re.I,
+)
+
+_ADVICE_RE = re.compile(
+    r"\b(?:should\s+(?:i|we)|do\s+you\s+think|what\s+do\s+you\s+think|is\s+it\s+worth|"
+    r"worth\s+it|can\s+(?:i|we)\s+afford|afford\s+(?:it|this|that|a|an)\b|"
+    r"help\s+me\s+decide|any\s+advice|is\s+this\s+a\s+good\s+(?:buy|idea)|"
+    r"ok\s+ba|sulit\s+ba|how\s+(?:do|can)\s+i\s+save)\b",
+    re.I,
+)
+
+_MULTI_RE = re.compile(
+    r"[;\n]|\bthen\b|\band\b|,\s*(?:log|set|add|reset|empty|clear|transfer|move|"
+    r"delete|change|update|remove|create|rename|make|put|take|spend)\b",
+    re.I,
+)
+
+_BUDGET_SET_RE = re.compile(
+    r"^(?:set|change|make|put)\s+(?:my\s+|the\s+)?([a-z][a-z &/-]{1,24}?)\s+budget\s+to\s+"
+    r"(?:₱|php\s*|p\s*)?(\d[\d,]*(?:\.\d{1,2})?)$",
+    re.I,
+)
+_BUDGET_DELETE_RE = re.compile(
+    r"^delete\s+(?:my\s+|the\s+)?([a-z][a-z &/-]{1,24}?)\s+budget$", re.I
+)
+_BUDGET_ZERO_RE = re.compile(
+    r"^(?:remove|clear|zero(?:\s+out)?|reset)\s+(?:my\s+|the\s+)?([a-z][a-z &/-]{1,24}?)\s+budget$",
+    re.I,
+)
+
+_QUERY_RE = re.compile(
+    r"^(?:how\s+much|how\s+many|what\s+did\s+i\s+spend|what\s+have\s+i\s+spent|"
+    r"show\s+(?:me\s+)?(?:my\s+)?|list\s+(?:my\s+)?|what\s+categories|"
+    r"what\s+are\s+my\s+categories|how\s+much\s+is\s+left)\b",
+    re.I,
+)
+
+_LOG_RE = re.compile(
+    r"^(?:please\s+)?(?:log\s+|spent\s+|bought\s+|paid\s+|ordered\s+)?"
+    r"(?P<item>[a-z][a-z0-9'& -]{0,32}?)\s+"
+    r"(?:₱|php\s*|p\s*)?(?P<amount>\d[\d,]*(?:\.\d{1,2})?)\s*(?:k\b|thousand\b)?"
+    r"(?:\s+(?:php|pesos?|bucks?))?"
+    r"(?:\s+(?:from\s+|via\s+|using\s+|with\s+|sa\s+)?(?P<wallet>[a-z][a-z0-9'&. -]{0,24}))?$",
+    re.I,
+)
+
+_LOG_BLOCK_WORDS = {
+    "should", "can", "could", "would", "will", "afford", "worth", "think", "advice",
+    "budget", "transfer", "move", "empty", "clear", "reset", "set", "create", "rename",
+    "delete", "remove", "edit", "change", "update", "add", "take", "withdraw", "deposit",
+    "top", "borrow", "borrowed", "lend", "lent", "owe", "owed", "debt", "loan", "salary",
+    "received", "receive", "got", "gave", "give", "refund", "refunded", "split", "save",
+    "saving", "savings", "invest", "why", "how", "what", "when", "where", "who", "which",
+    "is", "are", "do", "does", "did", "if", "or", "not", "please", "my", "the", "a", "an",
+}
+
+
+def _clean(message: str) -> str:
+    text = " ".join((message or "").strip().split())
+    text = re.sub(r"\s+(?:please|pls|po)$", "", text, flags=re.I)
+    return text
+
+
+def fast_actions(user_id: str, message: str) -> list[dict] | None:
+    """Return a single-action list for obvious intents, else None."""
+    text = _clean(message)
+    if not text:
+        return None
+    if _MULTI_RE.search(text):
+        return None
+
+    if _ADVICE_RE.search(text):
+        return [{"action_type": "advice", "raw_segment": text}]
+
+    if _GREETING_RE.match(text):
+        if len(text.split()) <= 6:
+            return [{"action_type": "chat", "raw_segment": text}]
+        return None
+
+    if _BUDGET_SET_RE.match(text):
+        return [{"action_type": "set_budget", "raw_segment": text}]
+    if _BUDGET_DELETE_RE.match(text):
+        return [{"action_type": "delete_budget", "raw_segment": text}]
+    if _BUDGET_ZERO_RE.match(text):
+        return [{"action_type": "zero_budget", "raw_segment": text}]
+
+    # Wallet commands the local parser already understands (no LLM needed at all).
+    try:
+        from app.services import wallet_backend
+
+        if wallet_backend.available():
+            wallets = wallet_backend.list_wallets(user_id)
+            parsed = parse_wallet_action(text, wallets)
+            if parsed is not None:
+                if parsed.get("action") == "transfer" and parsed.get("verb") == "send" and not parsed.get("has_from"):
+                    return None  # "send 500 to Maria" is a payment, not a transfer
+                return [{"action_type": "wallet_action", "raw_segment": text}]
+    except Exception:
+        pass
+
+    if _QUERY_RE.search(text):
+        return [{"action_type": "query_transactions", "raw_segment": text}]
+
+    # Simple single purchase: "coffee 150 gcash", "milk tea 85 gcash", "fries 100 php".
+    if "?" not in text:
+        words = [w.strip(".,!").lower() for w in text.split()]
+        if not any(w in _LOG_BLOCK_WORDS for w in words):
+            m = _LOG_RE.match(text)
+            if m:
+                amount = float(m.group("amount").replace(",", "") or 0)
+                item = (m.group("item") or "").strip()
+                if amount > 0 and item and len(item.split()) <= 5:
+                    return [{"action_type": "log_transaction", "raw_segment": text}]
+
+    return None
