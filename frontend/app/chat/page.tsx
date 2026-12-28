@@ -12,14 +12,6 @@ import { UsageMeter } from "@/components/hairline/usage-meter";
 
 const CHAT_KEY = "purch:chat:v3";
 const HISTORY_LIMIT = 6;
-const TONE_OPTIONS = [
-  { value: "nonchalant", label: "Nonchalant" },
-  { value: "bestie", label: "Bestie" },
-  { value: "sarcastic", label: "Sarcastic" },
-  { value: "coach", label: "Coach" },
-  { value: "rich tita", label: "Rich Tita" },
-  { value: "kapampangan", label: "Kapampangan" },
-];
 const CHIPS = [
   "Coffee 150 gcash",
   "How much did I spend this week?",
@@ -106,7 +98,6 @@ export default function ChatPage() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [tone, setTone] = useState("nonchalant");
   const [firstName, setFirstName] = useState("there");
   const [usage, setUsage] = useState<ChatUsage | null>(null);
   const [hasDebitWallets, setHasDebitWallets] = useState(false);
@@ -122,7 +113,7 @@ export default function ChatPage() {
     setLoaded(true);
   }, []);
 
-  // One-time per session: tone, display name, wallet gate, usage meter.
+  // One-time per session: display name, wallet gate, usage meter.
   useEffect(() => {
     if (!auth.ready || charged.current) return;
     charged.current = true;
@@ -131,9 +122,6 @@ export default function ChatPage() {
     api.profile.get().then((p) => {
       const name = p.profile?.display_name?.trim().split(/\s+/)[0];
       if (name) setFirstName(name);
-    }).catch(() => {});
-    api.tone.get().then((t) => {
-      if (t?.tone && TONE_OPTIONS.some((o) => o.value === t.tone)) setTone(t.tone);
     }).catch(() => {});
     api.wallets.list(true).then((w) => {
       setHasDebitWallets((w.wallets || []).some((x: WalletRow) => !x.is_archived && isDebit(x.wallet_type)));
@@ -195,11 +183,6 @@ export default function ChatPage() {
   function end() {
     busyRef.current = false;
     setBusy(false);
-  }
-
-  function changeTone(next: string) {
-    setTone(next);
-    api.tone.set(next).catch(() => {});
   }
 
   function clearChat() {
@@ -359,27 +342,15 @@ export default function ChatPage() {
             <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Advisor</h1>
             <p className="m-0 mt-0.5 truncate text-[12.5px] text-[#63636f]">Log, plan, and move money in plain words.</p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <select
-              aria-label="Reply style"
-              value={tone}
-              onChange={(e) => changeTone(e.target.value)}
-              className="h-9 rounded-full border border-[#e8e8ee] bg-white px-2.5 text-[12.5px] font-medium text-[#14141f]"
-            >
-              {TONE_OPTIONS.map((t) => (
-                <option key={t.value} value={t.value}>{t.label}</option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={clearChat}
-              disabled={turns.length === 0 || busy}
-              aria-label="Clear chat"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#e8e8ee] bg-white text-[#5f5f6e] disabled:opacity-35"
-            >
-              <Trash2 size={16} />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={clearChat}
+            disabled={turns.length === 0 || busy}
+            aria-label="Clear chat"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#e8e8ee] bg-white text-[#5f5f6e] disabled:opacity-35"
+          >
+            <Trash2 size={16} />
+          </button>
         </header>
 
         {/* One container: thread + wallet picker + composer */}

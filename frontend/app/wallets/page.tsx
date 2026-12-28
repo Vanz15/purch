@@ -174,7 +174,10 @@ export default function WalletsPage() {
             <WalletCardStack cards={stackCards} selectedId={selected?.id ?? null} onSelect={setSelectedId} holder={auth.name && auth.name !== "there" ? auth.name : undefined} />
             {selected && (
               <div className="mt-1 flex items-center justify-between px-1">
-                <span className="truncate text-[13px] text-[#63636f]">Selected: {selected.name}</span>
+                <span className="truncate text-[13px] text-[#63636f]">
+                  Selected: {selected.name}
+                  {stackCards.length > 1 ? <span className="text-[#8a8a96]"> · slide cards up/down to switch</span> : null}
+                </span>
                 <button type="button" onClick={() => openEdit(selected)} className="text-[13px] font-semibold text-[#5b4bc4]">Edit account</button>
               </div>
             )}

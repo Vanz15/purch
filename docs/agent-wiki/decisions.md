@@ -50,3 +50,8 @@
 - Chat page shows Hairline `UsageMeter`: two compact rings in the composer footer (5h, Today) and full bar meter(s) above the composer when ≤20% left or out. Meter reset label includes time. Frontend no longer retries 4xx (400/401/403/409/422/429).
 - Home: StreakChain moved above the "Left to spend" hero; first logged transaction of the day auto-adds today's check-in, manual "Check in today" still works. Profile icon shows the user's initial or Google avatar (from Supabase `user_metadata.avatar_url`/`picture`). Dock: Home · Wallets · + · Chat · Log (Plan lives behind profile); Wallets active state on `/wallets`. Log/Plan/Wallets loading use `PageSkeleton`. `--surface` token added so Hairline `bg-surface` renders.
 - FastAPI version marker 005 (needs Render redeploy).
+
+## 2026-12-28 — 007 Tone picker removed, wallet cards vertical slider
+
+- Chat header tone `<select>` removed (backend tone API and saved preference untouched; replies keep using the user's saved/default tone).
+- `WalletCardStack` is now a vertical scroll-snap deck instead of a fan-out: the front card sits centered full-size with all labels visible, neighbours peek above/below (dimmed, scaled); swipe, wheel/trackpad, clicking a peeking card, or ↑/↓/Home/End brings another card to the front through `onSelect`. Single account renders flat (no peeks). `.wallet-slider` / `.wallet-snap` styles in globals.css.
