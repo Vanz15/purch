@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { api, WalletRow } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { num, peso } from "@/lib/profile";
-import { WalletCardStack, cardColors, type StackCard } from "@/components/WalletCardStack";
+import { WalletCardStack, WALLET_PALETTE, cardColors, inkFor, type StackCard } from "@/components/WalletCardStack";
 
 const TYPES: { value: string; label: string }[] = [
   { value: "Cash", label: "Cash" },
@@ -35,6 +35,7 @@ export default function WalletsPage() {
   const [type, setType] = useState("Cash");
   const [balance, setBalance] = useState("");
   const [note, setNote] = useState("");
+  const [color, setColor] = useState(WALLET_PALETTE[1]);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -61,7 +62,7 @@ export default function WalletsPage() {
   const netWorth = assets - debts;
   const selected = active.find((w) => w.id === selectedId) ?? active[0] ?? null;
   const stackCards: StackCard[] = active.map((w, i) => {
-    const c = cardColors(i);
+    const c = cardColors(i, w.color);
     return { id: w.id, name: w.name, typeLabel: TYPE_LABEL[w.wallet_type] || w.wallet_type, balance: num(w.balance), note: w.note, color: c.color, ink: c.ink };
   });
 
@@ -77,16 +78,19 @@ export default function WalletsPage() {
     setType("Cash");
     setBalance("");
     setNote("");
+    setColor(cardColors(active.length).color);
     setFormError("");
     setSheetOpen(true);
   }
 
   function openEdit(w: WalletRow) {
+    const idx = active.findIndex((x) => x.id === w.id);
     setEditing(w);
     setName(w.name);
     setType(TYPE_LABEL[w.wallet_type] ? w.wallet_type : "Other");
     setBalance(String(w.balance ?? ""));
     setNote(w.note || "");
+    setColor(cardColors(idx >= 0 ? idx : 0, w.color).color);
     setFormError("");
     setSheetOpen(true);
   }
@@ -101,7 +105,7 @@ export default function WalletsPage() {
     if (amount < 0) return setFormError("Balance can’t be negative — use a Debt account for what you owe.");
     setSaving(true);
     setFormError("");
-    const body = { name: name.trim(), wallet_type: type, balance: String(amount), note: note.trim(), color: "#7c6edc" };
+    const body = { name: name.trim(), wallet_type: type, balance: String(amount), note: note.trim(), color };
     try {
       if (editing?.id != null) await api.wallets.update(editing.id, body);
       else await api.wallets.create(body);
@@ -276,6 +280,43 @@ export default function WalletsPage() {
                 <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Note (optional)</span>
                 <input className="m-input" value={note} maxLength={80} placeholder="e.g. salary account, emergency fund" onChange={(e) => setNote(e.target.value)} />
               </label>
+              <div>
+                <span className="mb-2 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Card color</span>
+                <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Card color">
+                  {WALLET_PALETTE.map((hex, i) => {
+                    const selected = color.toLowerCase() === hex;
+                    return (
+                      <button
+                        key={hex}
+                        type="button"
+                        aria-label={`Card color ${i + 1} (${hex})`}
+                        aria-pressed={selected}
+                        title={hex}
+                        onClick={() => setColor(hex)}
+                        className="flex h-9 w-9 items-center justify-center rounded-full border-2 transition-transform active:scale-95"
+                        style={{
+                          background: hex,
+                          borderColor: selected ? "#181925" : "rgba(24,25,37,0.08)",
+                          boxShadow: selected ? "inset 0 0 0 2px #ffffff" : undefined,
+                        }}
+                      >
+                        {selected && <Check size={14} color={inkFor(hex)} strokeWidth={3} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                  <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#e4e4ea] bg-white px-3 text-[12.5px] font-medium text-[#2a2a35]">
+                    <input
+                      type="color"
+                      value={color}
+                      aria-label="Custom card color"
+                      onChange={(e) => setColor(e.target.value)}
+                      className="h-6 w-6 cursor-pointer border-0 bg-transparent p-0"
+                    />
+                    Custom
+                  </label>
+                </div>
+                <span className="mt-1.5 block text-[12px] text-[#7a7a87]">Shown on this card in the stack above.</span>
+              </div>
               {formError && <div className="rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] text-[#b91c1c]">{formError}</div>}
               <div className="mt-1 flex flex-wrap gap-2.5">
                 {editing && <button type="button" className="m-btn m-btn-ghost !w-auto px-4 text-[#c2410c]" disabled={saving} onClick={remove}>Delete</button>}

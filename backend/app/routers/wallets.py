@@ -7,6 +7,7 @@ Validation rules preserved exactly from WalletState.submit_wallet:
     (negative balances rejected with "Balance can't be negative — use a Debt wallet.")
 """
 import logging
+import re
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -40,6 +41,21 @@ def _parse_balance(raw: str) -> float:
         return float(str(raw).replace(",", "").replace("₱", "") or 0)
     except ValueError:
         raise HTTPException(status_code=422, detail="Balance needs to be a plain number, e.g. 1500.")
+
+
+_HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
+
+def _clean_color(raw: str) -> str:
+    """Accept '' or a 3/6-digit hex colour; expand #abc → #aabbcc, lowercase."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if not _HEX_COLOR.match(s):
+        raise HTTPException(status_code=422, detail="Color must be a hex code like #5b4bc4.")
+    if len(s) == 4:
+        s = "#" + "".join(ch * 2 for ch in s[1:])
+    return s.lower()
 
 
 def _build_rows(user_id: str, include_archived: bool):
@@ -145,8 +161,9 @@ async def create_wallet(body: WalletCreate, user_id: str = Depends(get_current_u
     balance = _parse_balance(body.balance)
     if balance < 0:
         raise HTTPException(status_code=422, detail="Balance can't be negative — use a Debt wallet.")
+    color = _clean_color(body.color)
     try:
-        wallet_backend.create_wallet(user_id, body.name.strip(), wallet_type, balance, body.note, body.color)
+        wallet_backend.create_wallet(user_id, body.name.strip(), wallet_type, balance, body.note, color)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"ok": True}
@@ -162,8 +179,9 @@ async def update_wallet(wallet_id: int, body: WalletUpdate, user_id: str = Depen
     balance = _parse_balance(body.balance)
     if balance < 0:
         raise HTTPException(status_code=422, detail="Balance can't be negative — use a Debt wallet.")
+    color = _clean_color(body.color)
     try:
-        wallet_backend.update_wallet(user_id, wallet_id, body.name.strip(), wallet_type, balance, body.note, body.color)
+        wallet_backend.update_wallet(user_id, wallet_id, body.name.strip(), wallet_type, balance, body.note, color)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return {"ok": True}

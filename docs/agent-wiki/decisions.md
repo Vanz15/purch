@@ -71,3 +71,9 @@
 
 - `WalletCardStack` reverted from the separated scroll-snap list to an overlapping deck: front card full-size at top, cards behind peek ~15px below each other (scale + brightness), max 3 visible.
 - Sliding the front card up or down (pointer/touch drag on the card, mouse wheel/trackpad with 420ms throttle, ↑/↓/Home/End) commits past 54px or 0.45px/ms: the card slides to the back of the deck and the next/previous card rises to the front through `onSelect`. Short drags snap back. Pointer cancel just snaps back. `.wallet-deck` / `.wallet-deck-card` / `.wallet-deck-front` CSS in globals.css (replaces .wallet-slider/.wallet-snap).
+
+## 2026-12-28 — 010 Wallet card colors
+
+- Wallets page add/edit sheet has a Card color picker: 10-swatch palette (WALLET_PALETTE in WalletCardStack.tsx) plus a native custom color input. Saved to wallets.color through the existing create/update API; the selected swatch shows a check.
+- Card stack uses the saved wallet color when present, else palette color by list index; text ink switches to dark on light custom colors (inkFor luminance check). Chat-created wallets keep color "" and use the index palette.
+- Backend wallets router validates color: '' allowed, 3/6-digit hex only (422 otherwise), short hex expanded and lowercased. Tests in test_wallet_color.py. 60 passed, 25 skipped. FastAPI version marker 007.

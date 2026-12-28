@@ -19,18 +19,48 @@ export interface StackCard {
   ink: string;
 }
 
-const PALETTE: [string, string][] = [
-  ["#15151f", "#ffffff"],
-  ["#5b4bc4", "#ffffff"],
-  ["#1f6f54", "#ffffff"],
-  ["#9a5b1a", "#ffffff"],
-  ["#2c4f8a", "#ffffff"],
-  ["#6d28d9", "#ffffff"],
+/** Card colours offered in the wallet editor (all dark enough for white text). */
+export const WALLET_PALETTE: string[] = [
+  "#15151f", // Carbon
+  "#5b4bc4", // Lavender
+  "#1f6f54", // Pine
+  "#9a5b1a", // Amber
+  "#2c4f8a", // Sky
+  "#6d28d9", // Violet
+  "#b91c1c", // Ember
+  "#0f766e", // Teal
+  "#be185d", // Magenta
+  "#475569", // Slate
 ];
 
-export function cardColors(index: number): { color: string; ink: string } {
-  const [color, ink] = PALETTE[index % PALETTE.length];
-  return { color, ink };
+const INK_LIGHT = "#ffffff";
+const INK_DARK = "#181925";
+
+/** Normalize #abc / #AABBCC to lowercase 6-digit hex, or null if not a hex colour. */
+export function hexColor(raw?: string | null): string | null {
+  const s = String(raw || "").trim();
+  if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(s)) return null;
+  if (s.length === 4) return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toLowerCase();
+  return s.toLowerCase();
+}
+
+/** Readable text colour on a card: dark ink on light custom colours, white otherwise. */
+export function inkFor(hex: string): string {
+  const color = hexColor(hex) ?? WALLET_PALETTE[0];
+  const n = parseInt(color.slice(1), 16);
+  const channel = (v: number) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const luminance = 0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255);
+  // Large balance text (26px semibold) needs 3:1 contrast; white gives 1.05/(L+0.05).
+  return 1.05 / (luminance + 0.05) >= 3 ? INK_LIGHT : INK_DARK;
+}
+
+/** Colour + readable ink for the card at `index`; a saved hex overrides the palette. */
+export function cardColors(index: number, override?: string | null): { color: string; ink: string } {
+  const color = hexColor(override) ?? WALLET_PALETTE[((index % WALLET_PALETTE.length) + WALLET_PALETTE.length) % WALLET_PALETTE.length];
+  return { color, ink: inkFor(color) };
 }
 
 const money = (n: number) => "₱" + Number(n || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 });
