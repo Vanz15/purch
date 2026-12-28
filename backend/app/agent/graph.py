@@ -27,6 +27,7 @@ from agent.nodes import (
     fallback_reply_node,
     edit_transaction_node,
     await_conversion_node,
+    wallet_action_node,
 )
 
 ACTION_HANDLERS = {
@@ -36,6 +37,7 @@ ACTION_HANDLERS = {
     "zero_budget": budget_action_node,
     "delete_budget": budget_action_node,
     "edit_transaction": edit_transaction_node,
+    "wallet_action": wallet_action_node,
     "chat": fallback_reply_node,
 }
 
@@ -64,6 +66,8 @@ def _new_segment_state(
         "tx_date": None,
         "budget_action": None,
         "history": history or [],
+        "focus_wallet": "",
+        "wallet_changed": False,
     }
 
 
@@ -82,12 +86,16 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
         if value is not None:
             final[key] = value
 
+    if result.get("wallet_changed"):
+        final["wallet_changed"] = True
+
     # Collect every logged transaction for per-segment wallet linking
     if result.get("transaction_id") and result.get("is_purchase"):
         final.setdefault("transactions", []).append({
             "transaction_id": int(result["transaction_id"]),
             "amount": float(result.get("amount") or 0),
             "item": str(result.get("item") or "purchase"),
+            "category": str(result.get("category") or ""),
             "raw_segment": str(result.get("message") or ""),
             "transaction_type": str(result.get("transaction_type") or "purchase"),
             "wallet": str(result.get("wallet_name") or ""),
@@ -115,18 +123,22 @@ def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> 
         "tx_date": None,
         "transactions": [],
         "history": history or [],
+        "wallet_changed": False,
     }
 
+    focus_wallet = ""
     for action in actions:
         segment_state = _new_segment_state(
             user_id, action["action_type"], action["raw_segment"], history
         )
+        segment_state["focus_wallet"] = focus_wallet
         handler = ACTION_HANDLERS.get(action["action_type"], fallback_reply_node)
         result = handler(segment_state)
 
         if result.get("response"):
             responses.append(result["response"])
 
+        focus_wallet = str(result.get("focus_wallet") or focus_wallet)
         _merge_into_final(final, result)
 
         # A currency-conversion prompt or an edit-confirmation prompt both

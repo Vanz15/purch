@@ -55,3 +55,14 @@
 
 - Chat header tone `<select>` removed (backend tone API and saved preference untouched; replies keep using the user's saved/default tone).
 - `WalletCardStack` is now a vertical scroll-snap deck instead of a fan-out: the front card sits centered full-size with all labels visible, neighbours peek above/below (dimmed, scaled); swipe, wheel/trackpad, clicking a peeking card, or ↑/↓/Home/End brings another card to the front through `onSelect`. Single account renders flat (no peeks). `.wallet-slider` / `.wallet-snap` styles in globals.css.
+
+## 2026-12-28 — 008 Multi-request wallet handling, caveman replies, launch entrance
+
+- Wallet management now runs through the agent as a `wallet_action` action type (no longer a single-parse pre-branch in chat.py): decompose splits a message into ordered actions, `wallet_action_node` splits each segment into clauses (`wallet_actions.split_clauses`: "then", sentence periods, comma+space, "and <command verb>"; decimals and thousand separators stay intact) and runs `run_wallet_command` per clause.
+- Wallet "focus" carries across clauses (and across actions in one `run_agent` call): follow-ups like "make the value 39.36 pesos", "set it to 250", "empty it" land on the wallet touched before. LLM fallback (`wallet_llm.extract_wallet_action(message, wallets, focus_hint)`) gets the focus wallet. A failed clause (e.g. overdraft) reports and later clauses still run.
+- Fixed greedy/wrong wallet matches: hints with clause words are rejected; `match_wallet` / `detect_wallet_in_text` now use whole-word matching so "gcash" never matches a "Cash" wallet.
+- `/choose-wallet` reply now restates the logged transaction ("Logged: breakfast — ₱99.00 (Food)") plus the wallet balance; pending_wallet carries `category`.
+- AI assistant voice is terse caveman style (`CAVEMAN_STYLE` in llm/tone.py): short sentences, no filler/emoji, numbers/names exact. Tone picker stays removed; stored tone no longer changes reply style. Deterministic replies (wallet actions, debts, budget warnings, movement notes, static fallbacks) rewritten terse and emoji-free.
+- Launch entrance: Hairline `LightWriting` (MIT, copied to components/hairline: light-writing.tsx + -path + -gl + -glyphs) mounted in root layout via `LaunchScreen`: writes "purch" in Purch purple (#5b4bc4 → #7c6edc → #a78bfa) on white, holds 700ms, fades out; once per browser-tab session (sessionStorage `purch:launch-seen:v1`), 4.5s safety-net dismiss.
+- Tests: `test_chat_multi_actions.py` (HTTP chat seam with stubbed LLM + real graph + SQLite wallets: multi-step, unsplit segment, transfer+empty, failed clause, pronoun follow-up, log+wallet, choose-wallet summary, clause splitter), `test_assistant_voice.py` (caveman prompts + no emoji), word-boundary wallet matching test. 57 passed, 25 skipped.
+- FastAPI version marker 006 (needs Render redeploy; frontend auto-deploys).

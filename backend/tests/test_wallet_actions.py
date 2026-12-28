@@ -152,38 +152,50 @@ def test_transfer_rejects_insufficient_and_same_and_foreign(wallet_db):
     assert wallet_backend.get_wallet("alice", 1)["balance"] == 1500
 
 
+def test_wallet_matching_respects_word_boundaries():
+    wallets = [
+        {"id": 1, "name": "Cash", "wallet_type": "Cash", "balance": 100.0},
+        {"id": 2, "name": "Gcash", "wallet_type": "Bank", "balance": 100.0},
+    ]
+    assert wallet_backend.match_wallet(wallets, "gcash")["name"] == "Gcash"
+    assert wallet_backend.match_wallet(wallets, "gcash savings")["name"] == "Gcash"
+    assert wallet_backend.detect_wallet_in_text(wallets, "log coffee 150 gcash")["name"] == "Gcash"
+    assert wallet_backend.detect_wallet_in_text(wallets, "coffee 150 cash")["name"] == "Cash"
+
+
 # --------------------------------------------------------------------------- #
 # Chat handler
 # --------------------------------------------------------------------------- #
 def test_chat_wallet_actions_execute(wallet_db):
-    from app.routers import chat as chat_router
+    def run(message, focus=""):
+        return wallet_actions.run_wallet_command("alice", message, focus=focus)
 
-    reply, changed = chat_router._wallet_action_reply("alice", "transfer 500 from gcash to bdo")
-    assert changed and "Moved ₱500.00" in reply
+    reply, changed, touched = run("transfer 500 from gcash to bdo")
+    assert changed and "Moved ₱500.00" in reply and touched == "BDO"
     assert wallet_backend.get_wallet("alice", 1)["balance"] == 1000
     assert wallet_backend.get_wallet("alice", 3)["balance"] == 2500
 
-    reply, changed = chat_router._wallet_action_reply("alice", "set cash to 1000")
-    assert changed and "Cash balance set to ₱1,000.00" in reply
+    reply, changed, touched = run("set cash to 1000")
+    assert changed and "Cash set to ₱1,000.00" in reply and touched == "Cash"
     assert wallet_backend.get_wallet("alice", 2)["balance"] == 1000
 
-    reply, changed = chat_router._wallet_action_reply("alice", "empty my gcash wallet")
-    assert changed and "Emptied GCash" in reply
+    reply, changed, touched = run("empty my gcash wallet")
+    assert changed and "Emptied GCash" in reply and touched == "GCash"
     assert wallet_backend.get_wallet("alice", 1)["balance"] == 0
 
-    reply, changed = chat_router._wallet_action_reply("alice", "add 500 to savings")
+    reply, changed, touched = run("add 500 to savings")
     # No Savings wallet exists -> nothing changed, helpful reply.
     assert changed is False and "couldn't match" in reply.lower()
 
-    reply, changed = chat_router._wallet_action_reply("alice", "add 500 to bdo")
+    reply, changed, touched = run("add 500 to bdo")
     assert changed and "Added ₱500.00 to BDO" in reply
     assert wallet_backend.get_wallet("alice", 3)["balance"] == 3000
 
-    reply, changed = chat_router._wallet_action_reply("alice", "take 200 out of bdo")
+    reply, changed, touched = run("take 200 out of bdo")
     assert changed and "Took ₱200.00 from BDO" in reply
     assert wallet_backend.get_wallet("alice", 3)["balance"] == 2800
 
-    reply, changed = chat_router._wallet_action_reply("alice", "create a wallet called Shopee with 300")
+    reply, changed, touched = run("create a wallet called Shopee with 300")
     assert changed and "Created wallet" in reply
     assert "Shopee" in reply
     with wallet_db.connect() as conn:
@@ -192,33 +204,34 @@ def test_chat_wallet_actions_execute(wallet_db):
         )).first()
     assert row is not None and row[0] == 300
 
-    reply, changed = chat_router._wallet_action_reply("alice", "rename gcash to GCash Main")
+    reply, changed, touched = run("rename gcash to GCash Main")
     assert changed and "Renamed" in reply
     assert wallet_backend.get_wallet("alice", 1)["name"] == "GCash Main"
 
     # Non-wallet messages fall through untouched.
-    reply, changed = chat_router._wallet_action_reply("alice", "coffee 150 gcash")
+    reply, changed, touched = run("coffee 150 gcash")
     assert (reply, changed) == ("", False)
-    reply, changed = chat_router._wallet_action_reply("alice", "send 500 to Maria")
+    reply, changed, touched = run("send 500 to Maria")
     assert (reply, changed) == ("", False)
 
 
 def test_chat_wallet_action_errors_are_friendly(wallet_db):
-    from app.routers import chat as chat_router
+    def run(message, focus=""):
+        return wallet_actions.run_wallet_command("alice", message, focus=focus)
 
-    reply, changed = chat_router._wallet_action_reply("alice", "transfer 5000 from gcash to bdo")
+    reply, changed, touched = run("transfer 5000 from gcash to bdo")
     assert changed is False and "only has" in reply
 
-    reply, changed = chat_router._wallet_action_reply("alice", "transfer 100 from gcash to narnia")
+    reply, changed, touched = run("transfer 100 from gcash to narnia")
     assert changed is False and "couldn't match" in reply.lower()
 
-    reply, changed = chat_router._wallet_action_reply("alice", "transfer 100 to bdo")
-    assert changed is False and "Which wallet" in reply
+    reply, changed, touched = run("transfer 100 to bdo")
+    assert changed is False and "From which wallet" in reply
 
-    reply, changed = chat_router._wallet_action_reply("alice", "take 5000 out of cash")
+    reply, changed, touched = run("take 5000 out of cash")
     assert changed is False and "only has" in reply
 
-    reply, changed = chat_router._wallet_action_reply("alice", "set food budget to 3000")
+    reply, changed, touched = run("set food budget to 3000")
     assert (reply, changed) == ("", False)
 
 
@@ -270,7 +283,6 @@ def test_send_message_enforces_limit_and_skips_cached_retries(monkeypatch):
     monkeypatch.setattr(chat_router.backend, "ensure_user", lambda user_id: None)
     monkeypatch.setattr(chat_router.backend, "classify_alert", lambda text: "")
     monkeypatch.setattr(chat_router, "_debt_intent_reply", lambda user_id, prompt: "noted")
-    monkeypatch.setattr(chat_router, "_wallet_action_reply", lambda user_id, prompt: ("", False))
 
     req = chat_router.ChatRequest(message="lent 10 to Maria", client_request_id="same")
     reply = asyncio.run(chat_router.send_message(req, user_id="dave"))

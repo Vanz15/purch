@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import difflib
 import logging
+import re
 from datetime import datetime
 from typing import Any, Optional
 
@@ -507,8 +508,8 @@ def is_inflow(transaction_type: object) -> bool:
 def movement_note(wallet: dict, transaction_type: object = "purchase") -> str:
     balance = money(wallet["balance"])
     if is_inflow(transaction_type):
-        return f"💰 Added to {wallet['name']} — ₱{balance} balance."
-    return f"💰 Taken from {wallet['name']} — ₱{balance} left."
+        return f"Added to {wallet['name']}. Now ₱{balance}."
+    return f"Taken from {wallet['name']}. Now ₱{balance} left."
 
 
 def apply_transaction(
@@ -579,9 +580,9 @@ def transfer(user_id: str, from_id: int, to_id: int, amount: float) -> tuple[dic
     """
     amt = round(float(amount or 0.0), 2)
     if amt <= 0:
-        raise ValueError("Transfer amount must be more than ₱0.00.")
+        raise ValueError("Amount must be more than ₱0.00.")
     if int(from_id) == int(to_id):
-        raise ValueError("Pick two different wallets — the source and destination are the same.")
+        raise ValueError("Need two different wallets. Source and destination same.")
     engine = _engine()
     if engine is None:
         raise RuntimeError("Wallet storage is unavailable.")
@@ -591,8 +592,8 @@ def transfer(user_id: str, from_id: int, to_id: int, amount: float) -> tuple[dic
         raise ValueError("That wallet no longer exists.")
     if float(src["balance"]) + 0.005 < amt:
         raise ValueError(
-            f"“{src['name']}” only has ₱{money(float(src['balance']))} — "
-            f"can't move ₱{money(amt)}."
+            f"“{src['name']}” only has ₱{money(float(src['balance']))}. "
+            f"Can't move ₱{money(amt)}."
         )
     now = datetime.utcnow()
     with engine.begin() as conn:
@@ -749,13 +750,22 @@ def recent_ledger(user_id: str, wallet_id: int, limit: int = 5) -> list[dict]:
     return out
 
 
+def _mentions(text: str, phrase: str) -> bool:
+    """Whole-word mention test. Stops 'cash' matching inside 'gcash'."""
+    if not text or not phrase:
+        return False
+    return re.search(
+        rf"(?<![a-z0-9]){re.escape(phrase.lower())}(?![a-z0-9])", text.lower()
+    ) is not None
+
+
 def match_wallet(wallets: list[dict], hint: str) -> dict | None:
     """Resolve a free-text hint onto one of the user's wallets.
 
-    Ordered strategy: exact name → name contained in the hint (or vice
-    versa) → wallet-type keyword → fuzzy ratio. Deliberately forgiving
-    about misspellings, but the UI always offers explicit buttons so a
-    bad guess is never the only path.
+    Ordered strategy: exact name → name mentioned inside the hint (or hint
+    mentioned inside the name, whole words only) → wallet-type keyword →
+    fuzzy ratio. Deliberately forgiving about misspellings, but the UI
+    always offers explicit buttons so a bad guess is never the only path.
     """
     hint = (hint or "").strip().lower()
     if not hint or not wallets:
@@ -766,11 +776,11 @@ def match_wallet(wallets: list[dict], hint: str) -> dict | None:
             return w
     for w in wallets:
         name = w["name"].lower()
-        if name and (name in hint or hint in name):
+        if name and (_mentions(hint, name) or _mentions(name, hint)):
             return w
 
     for wtype, keywords in TYPE_KEYWORDS.items():
-        if any(k in hint for k in keywords):
+        if any(_mentions(hint, k) for k in keywords):
             for w in wallets:
                 if w["wallet_type"] == wtype:
                     return w
@@ -791,10 +801,10 @@ def detect_wallet_in_text(wallets: list[dict], message: str) -> dict | None:
         return None
     for w in wallets:
         name = w["name"].lower()
-        if name and name in low:
+        if name and _mentions(low, name):
             return w
     for wtype, keywords in TYPE_KEYWORDS.items():
-        if any(k in low for k in keywords):
+        if any(_mentions(low, k) for k in keywords):
             for w in wallets:
                 if w["wallet_type"] == wtype:
                     return w

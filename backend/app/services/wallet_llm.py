@@ -132,7 +132,10 @@ _WALLET_ACTION_PROMPT = (
     "NOT wallet actions — return is_wallet_action false. Logging a purchase "
     "('coffee 150 gcash'), setting a category budget ('set food budget to "
     "3000'), borrowing/lending to people, and edits to past transactions are "
-    "NOT wallet actions either. For transfer, wallet_hint is the source and "
+    "NOT wallet actions either. 'reset Gcash to 0' is set_balance with amount "
+    "0. A short follow-up like 'make the value 39.36 pesos', 'make it 500' "
+    "or 'set it to 20' is set_balance for the wallet in focus. For transfer, "
+    "wallet_hint is the source and "
     "to_wallet_hint is the destination. Never invent a wallet name or amount. "
     "Always call the tool."
 )
@@ -339,8 +342,13 @@ def extract_debt_details(message: str) -> dict[str, str | bool | float]:
         return fallback
 
 
-def extract_wallet_action(message: str, wallets: list[dict] | None = None) -> dict:
-    """LLM fallback for wallet management requests the local parser missed."""
+def extract_wallet_action(
+    message: str, wallets: list[dict] | None = None, focus_hint: str = ""
+) -> dict:
+    """LLM fallback for wallet management requests the local parser missed.
+
+    `focus_hint` is the wallet touched by the previous clause in the same
+    message; pronouns ("it", "the value") without a wallet name refer to it."""
     fallback: dict = {
         "is_wallet_action": False,
         "action": "none",
@@ -359,7 +367,16 @@ def extract_wallet_action(message: str, wallets: list[dict] | None = None) -> di
             messages=[
                 {
                     "role": "system",
-                    "content": _WALLET_ACTION_PROMPT + "\n\nUser's wallets:\n" + _wallet_lines(wallets),
+                    "content": (
+                        _WALLET_ACTION_PROMPT
+                        + "\n\nUser's wallets:\n"
+                        + _wallet_lines(wallets)
+                        + "\n\nWallet in focus from the previous command: "
+                        + (focus_hint or "(none)")
+                        + ". If the user does not name a wallet (says 'it', 'that', "
+                        "'the value', or only gives an amount), set wallet_hint to "
+                        "that focus wallet."
+                    ),
                 },
                 {"role": "user", "content": message},
             ],

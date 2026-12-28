@@ -22,9 +22,9 @@ def log_transaction_node(state: AgentState) -> AgentState:
     if extracted is None:
         state["is_purchase"] = False
         state["response"] = (
-            "Sorry, I couldn't find a transaction in that. Try something like "
-            "“fries 100 php” or “gave mom 200 pesos” — or ask me to check a "
-            "budget, move money between your wallets, or empty a wallet."
+            "Couldn't pull a transaction from that. Try “fries 100 php” or "
+            "“gave mom 200 pesos”. Or set budgets, check wallets, move or "
+            "empty wallet money."
         )
         return state
 
@@ -140,7 +140,7 @@ def _finalize_transaction(state: AgentState) -> AgentState:
 
     base = f"{verb}: {state['item']} — {symbol}{state['amount']:.2f} ({state['category']}){date_note}"
     if state["category"] == "Other":
-        base += " — wasn't sure exactly where this fits, tell me the real category if I got it wrong."
+        base += ". Category unsure. Tell me if wrong."
     response = f"{base}\n\n{comment}" if comment else base
 
     # Budget check — only meaningful for outflows (purchase/given/lent).
@@ -151,9 +151,9 @@ def _finalize_transaction(state: AgentState) -> AgentState:
             spent = get_month_spent(state["user_id"], state["category"])
             pct = spent / limit
             if pct >= 1.0:
-                response += f"\n\n⚠️ You're over your {state['category']} budget: ₱{spent:.2f} / ₱{limit:.2f}"
+                response += f"\n\nOver {state['category']} budget: ₱{spent:.2f} / ₱{limit:.2f}."
             elif pct >= 0.8:
-                response += f"\n\n⚠️ Heads up — {pct*100:.0f}% of your {state['category']} budget used (₱{spent:.2f} / ₱{limit:.2f})"
+                response += f"\n\n{state['category']} budget {pct*100:.0f}% used: ₱{spent:.2f} / ₱{limit:.2f}."
 
     state["response"] = response
     state["raw_segment"] = state.get("message", "")
@@ -280,10 +280,42 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         )
     except Exception:
         state["response"] = (
-            "Sorry, I didn't quite get that. Try “coffee 150 gcash” or "
-            "“fries 100 php” to log a purchase — or ask me to set a budget, "
-            "check your wallets, move money between them, or empty one."
+            "Didn't catch that. Try “coffee 150 gcash” or “fries 100 php” to "
+            "log. I also set budgets, check or move wallet money, and empty "
+            "wallets."
         )
+    return state
+
+
+def wallet_action_node(state: AgentState) -> AgentState:
+    """Runs one or more wallet commands in order (create, rename, set
+    balance, empty, add/take, transfer). Keeps the wallet touched by each
+    clause as focus for follow-ups like “make the value 39.36” or “empty it”."""
+    from app.services import wallet_actions
+
+    focus = str(state.get("focus_wallet") or "")
+    replies: list[str] = []
+    changed = False
+    for clause in wallet_actions.split_clauses(state["message"]):
+        reply, did_change, touched = wallet_actions.run_wallet_command(
+            state["user_id"], clause, focus=focus
+        )
+        if touched:
+            focus = touched
+        if did_change:
+            changed = True
+        text = reply.strip()
+        if text:
+            replies.append(text)
+        else:
+            replies.append(f"Not done: “{clause}”. Not a wallet change I know.")
+    state["focus_wallet"] = focus
+    state["wallet_changed"] = bool(state.get("wallet_changed")) or changed
+    state["response"] = (
+        "\n".join(replies)
+        if replies
+        else "No wallet change there. Try “set Gcash to 500”."
+    )
     return state
 
 

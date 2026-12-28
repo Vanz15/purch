@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ToastProvider } from "@/lib/ui";
+import { LaunchScreen } from "@/components/LaunchScreen";
 
 export const metadata: Metadata = {
   title: "Purch — Budget tracking, reimagined",
@@ -24,6 +25,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col" style={{ background: '#F5F5F7' }}>
+        <LaunchScreen />
         <ToastProvider>
           <div className="overflow-hidden md:m-3 md:rounded-[28px] md:shadow-lg" style={{ background: 'var(--purch-bg)' }}>
             {children}

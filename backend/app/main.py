@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Purch API", version="005", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="006", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

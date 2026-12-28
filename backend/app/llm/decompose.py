@@ -7,6 +7,7 @@ logger = logging.getLogger("purch.decompose")
 
 ACTION_TYPES = [
     "log_transaction",   # purchase, given, received, lent, borrowed
+    "wallet_action",     # create/rename/set balance/empty/add/take/transfer
     "query_transactions",
     "set_budget",
     "zero_budget",
@@ -72,6 +73,18 @@ ACTION TYPES:
     * lending or borrowing ("lent Jane 300", "borrowed 200 from dad")
   If money changed hands in ANY direction, this is log_transaction —
   even if nothing was "bought."
+  Sending money to a person or shop ("send 500 to Maria", "pay 300 to
+  Aling Nena") is log_transaction, NOT wallet_action.
+
+- wallet_action: managing one of the user's OWN wallets/accounts:
+  creating ("create a wallet called BDO with 5000"), renaming ("rename
+  gcash to GCash"), setting a balance ("set Gcash to 2500", "reset
+  Gcash to 0"), emptying ("empty my cash wallet"), adding or taking an
+  amount ("add 500 to savings", "take 200 out of cash"), moving money
+  between two own wallets ("transfer 500 from Gcash to BDO").
+  A follow-up clause that continues a wallet action without naming the
+  wallet ("then make the value 39.36 pesos", "then make it 500") is its
+  own wallet_action so it can run in order.
 
 - query_transactions: asking about past spending, budgets remaining, or
   transaction history ("how much did I spend on food", "food budget left",
@@ -134,6 +147,19 @@ EXAMPLES:
 -> [{"action_type": "log_transaction", "raw_segment": "log coffee 150"},
     {"action_type": "delete_budget", "raw_segment": "delete my Family budget"},
     {"action_type": "set_budget", "raw_segment": "set Food budget to 3000"}]
+
+"reset Gcash to 0 then make the value 39.36 pesos. then set Gotyme to 1029.74"
+-> [{"action_type": "wallet_action", "raw_segment": "reset Gcash to 0"},
+    {"action_type": "wallet_action", "raw_segment": "make the value 39.36 pesos"},
+    {"action_type": "wallet_action", "raw_segment": "set Gotyme to 1029.74"}]
+
+"transfer 500 from Gcash to BDO and empty my cash wallet"
+-> [{"action_type": "wallet_action", "raw_segment": "transfer 500 from Gcash to BDO"},
+    {"action_type": "wallet_action", "raw_segment": "empty my cash wallet"}]
+
+"log coffee 150 gcash and empty my cash wallet"
+-> [{"action_type": "log_transaction", "raw_segment": "log coffee 150 gcash"},
+    {"action_type": "wallet_action", "raw_segment": "empty my cash wallet"}]
 
 "remove my budget for Family"
 -> [{"action_type": "zero_budget", "raw_segment": "remove my budget for Family"}]

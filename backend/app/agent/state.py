@@ -23,3 +23,5 @@ class AgentState(TypedDict):
     tx_date: Optional[str]
     budget_action: Optional[str]      # set / zero / delete — for budget actions
     history: Optional[list[dict]]    # recent chat turns for context
+    focus_wallet: Optional[str]      # wallet touched by the previous clause/message
+    wallet_changed: Optional[bool]   # wallet balance/name changed by this action
