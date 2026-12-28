@@ -9,6 +9,7 @@ import { PageSkeleton } from "@/components/PageSkeleton";
 import { Textarea } from "@/components/hairline/textarea";
 import { MessageEdit } from "@/components/hairline/message-edit";
 import { UsageMeter } from "@/components/hairline/usage-meter";
+import { PouchMascot, isMascotMood, type MascotMood } from "@/components/PouchMascot";
 
 const CHAT_KEY = "purch:chat:v3";
 const HISTORY_LIMIT = 6;
@@ -23,6 +24,7 @@ type Answer = {
   text: string;
   time: string;
   meta?: string;
+  mood?: string;
   pendingWallet?: Record<string, unknown> | null;
   walletChoices?: WalletRow[];
   awaitingWallet?: boolean;
@@ -80,10 +82,23 @@ function answerFrom(res: ChatResponse): Answer {
     text: res.response || res.message || "",
     time: timeNow(),
     meta: res.meta || "",
+    mood: isMascotMood(res.mood) ? res.mood : undefined,
     pendingWallet: (res.pending_wallet as Record<string, unknown> | null) ?? null,
     walletChoices: res.wallet_choices || [],
     awaitingWallet: !!res.awaiting_wallet,
   };
+}
+/** Fallback for saved answers from before the server sent `mood`. */
+function deriveMood(text: string): MascotMood {
+  const t = (text || "").toLowerCase();
+  if (/over .*budget|only has|can't |cannot |limit reached/.test(t)) return "alert";
+  if (/couldn't|not done|could not|no wallet|failed|went wrong|try again/.test(t)) return "oops";
+  if (/^(logged|added to|moved |set to|renamed|emptied|took |added |created |deleted|updated)/.test(t.trim())) return "happy";
+  if (/\?|which wallet|what should|how much|confirm|try “/.test(t)) return "curious";
+  return "idle";
+}
+function moodForAnswer(a: Answer): MascotMood {
+  return isMascotMood(a.mood) ? a.mood : deriveMood(a.text);
 }
 function balanceLabel(w: WalletRow) {
   return typeof w.balance === "number"
@@ -328,6 +343,17 @@ export default function ChatPage() {
   }
 
   const composerDisabled = busy || awaitingWallet || overLimit;
+  // Live mood for the header / empty-state mascot: reacts to typing, waiting,
+  // errors and the ask limit. Each finished answer keeps its own mood.
+  const liveMood: MascotMood = overLimit
+    ? "alert"
+    : busy
+      ? "thinking"
+      : awaitingWallet || draft.trim().length > 0
+        ? "curious"
+        : error
+          ? "oops"
+          : "idle";
   const placeholder = awaitingWallet
     ? "Pick an account above to continue…"
     : overLimit
@@ -338,9 +364,14 @@ export default function ChatPage() {
     <PageShell active="/chat">
       <div className="m-page">
         <header className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Advisor</h1>
-            <p className="m-0 mt-0.5 truncate text-[12.5px] text-[#63636f]">Log, plan, and move money in plain words.</p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {turns.length > 0 && (
+              <PouchMascot mood={liveMood} size={34} className="-my-2 shrink-0" label={`Purch assistant, ${liveMood}`} />
+            )}
+            <div className="min-w-0">
+              <h1 className="m-0 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-[#14141f]">Advisor</h1>
+              <p className="m-0 mt-0.5 truncate text-[12.5px] text-[#63636f]">Log, plan, and move money in plain words.</p>
+            </div>
           </div>
           <button
             type="button"
@@ -363,14 +394,15 @@ export default function ChatPage() {
             className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4"
           >
             {turns.length === 0 ? (
-              <div className="flex h-full flex-col justify-center">
+              <div className="flex h-full flex-col items-center justify-center text-center">
+                <PouchMascot mood={liveMood} size={92} className="mb-1 shrink-0" label="Purch assistant mascot" />
                 <p className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-[#14141f]">
                   Hi {firstName}, what do you want to know?
                 </p>
-                <p className="m-0 mt-2 text-[14px] leading-relaxed text-[#5f5f6e]">
+                <p className="m-0 mt-2 max-w-[330px] text-[14px] leading-relaxed text-[#5f5f6e]">
                   Log a purchase (“coffee 150 gcash”), move money between wallets, or ask where it went. I only answer from your own records and plan.
                 </p>
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {CHIPS.map((c) => (
                     <button
                       key={c}
@@ -404,18 +436,29 @@ export default function ChatPage() {
                         onSubmit={(next) => { void resend(turn.id, next); }}
                       />
                       {v.answer ? (
-                        <div className="flex max-w-[92%] flex-col items-start">
-                          <div className="whitespace-pre-wrap rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] leading-relaxed text-[#181925] shadow-[0_1px_2px_rgba(16,16,24,0.04)]">
-                            {v.answer.text}
-                          </div>
-                          <div className="mt-1 flex items-center gap-2 px-1.5 text-[11px] text-[#7a7a87]">
-                            {v.answer.time && <span>{v.answer.time}</span>}
-                            {v.answer.meta && <span>· {v.answer.meta}</span>}
+                        <div className="flex max-w-[96%] items-end gap-2">
+                          <PouchMascot
+                            mood={moodForAnswer(v.answer)}
+                            size={30}
+                            className="mb-[20px] shrink-0"
+                            label={`Purch assistant, ${moodForAnswer(v.answer)}`}
+                          />
+                          <div className="flex min-w-0 flex-col items-start">
+                            <div className="whitespace-pre-wrap rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] leading-relaxed text-[#181925] shadow-[0_1px_2px_rgba(16,16,24,0.04)]">
+                              {v.answer.text}
+                            </div>
+                            <div className="mt-1 flex items-center gap-2 px-1.5 text-[11px] text-[#7a7a87]">
+                              {v.answer.time && <span>{v.answer.time}</span>}
+                              {v.answer.meta && <span>· {v.answer.meta}</span>}
+                            </div>
                           </div>
                         </div>
                       ) : thinking ? (
-                        <div className="self-start rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] text-[#63636f]">
-                          Thinking…
+                        <div className="flex items-center gap-2 self-start">
+                          <PouchMascot mood="thinking" size={30} className="shrink-0" label="Purch assistant, thinking" />
+                          <div className="rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] text-[#63636f]">
+                            Thinking…
+                          </div>
                         </div>
                       ) : null}
                     </div>

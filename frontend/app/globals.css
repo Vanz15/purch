@@ -391,5 +391,185 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
 @media (prefers-reduced-motion: reduce) {
   .wallet-deck-card { transition: none !important; }
 }
+
+/* ---- AI Assistant mascot: purple drawstring pouch with moods ---- */
+.pouch-mascot { display: block; overflow: visible; }
+.pouch-mascot .m-pouch {
+  transform-box: view-box;
+  transform-origin: 50px 114px;
+  animation: pouch-breathe 3.2s ease-in-out infinite;
+  transition: transform 0.32s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pouch-mascot .m-shadow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pouch-shadow 3.2s ease-in-out infinite;
+}
+.pouch-mascot .m-tassels {
+  transform-box: view-box;
+  transform-origin: 79px 44px;
+  animation: pouch-sway 3.6s ease-in-out infinite;
+  transition: transform 0.3s ease;
+}
+.pouch-mascot .m-eye-wrap {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.28s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s ease;
+}
+.pouch-mascot .m-eye-blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pouch-blink 4.8s ease-in-out infinite;
+}
+.pouch-mascot .m-brow {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.28s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s ease;
+}
+.pouch-mascot .m-happy-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.2s ease, transform 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pouch-mascot .m-cheeks { opacity: 0; transition: opacity 0.3s ease; }
+.pouch-mascot .m-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.2s ease, transform 0.3s cubic-bezier(0.23, 1, 0.32, 1);
+}
+.pouch-mascot .m-smile { opacity: 1; transform: scale(1); }
+.pouch-mascot .m-coin {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+.pouch-mascot .m-sweat { opacity: 0; transition: opacity 0.2s ease; }
+.pouch-mascot .m-sparks { opacity: 0; transition: opacity 0.2s ease; }
+.pouch-mascot .m-spark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pouch-spark 1.1s ease-in-out infinite;
+}
+.pouch-mascot .m-spark:nth-child(2) { animation-delay: 0.16s; }
+.pouch-mascot .m-spark:nth-child(3) { animation-delay: 0.32s; }
+
+/* curious: head tilt, looking over, one brow up, little "o" */
+.pouch-mascot[data-mood="curious"] .m-pouch { animation: none; transform: rotate(-2.5deg) translateY(-2px); }
+.pouch-mascot[data-mood="curious"] .m-eye-wrap { transform: translate(1.6px, -1px) scale(1.06); }
+.pouch-mascot[data-mood="curious"] .m-brow-r { transform: translateY(-3px) rotate(-8deg); }
+.pouch-mascot[data-mood="curious"] .m-cheeks { opacity: 0.35; }
+.pouch-mascot[data-mood="curious"] .m-tassels { transform: rotate(-4deg); }
+.pouch-mascot[data-mood="curious"] .m-smile { opacity: 0; transform: scale(0.7); }
+.pouch-mascot[data-mood="curious"] .m-o { opacity: 1; transform: scale(1); }
+
+/* thinking: gentle squash, eyes up, bouncing thought dots */
+.pouch-mascot[data-mood="thinking"] .m-pouch { animation: pouch-think 1.15s ease-in-out infinite; }
+.pouch-mascot[data-mood="thinking"] .m-eye-wrap { transform: translate(1.8px, -2.4px) scale(0.95); }
+.pouch-mascot[data-mood="thinking"] .m-brow-l { transform: translateY(-2px) rotate(6deg); }
+.pouch-mascot[data-mood="thinking"] .m-brow-r { transform: translateY(-3px) rotate(-8deg); }
+.pouch-mascot[data-mood="thinking"] .m-smile { opacity: 0; transform: scale(0.7); }
+.pouch-mascot[data-mood="thinking"] .m-o { opacity: 1; transform: scale(1); }
+.pouch-mascot[data-mood="thinking"] .m-sparks { opacity: 1; }
+.pouch-mascot[data-mood="thinking"] .m-tassels { animation: pouch-sway 1.6s ease-in-out infinite; }
+
+/* happy: bounce, arc eyes, open smile, cheeks, peso coin pops out */
+.pouch-mascot[data-mood="happy"] .m-pouch {
+  animation: pouch-bounce 0.85s cubic-bezier(0.2, 0.8, 0.2, 1), pouch-breathe 3.2s ease-in-out 0.85s infinite;
+}
+.pouch-mascot[data-mood="happy"] .m-shadow {
+  animation: pouch-shadow-bounce 0.85s cubic-bezier(0.2, 0.8, 0.2, 1), pouch-shadow 3.2s ease-in-out 0.85s infinite;
+}
+.pouch-mascot[data-mood="happy"] .m-eye-wrap { opacity: 0; transform: scale(0.8); }
+.pouch-mascot[data-mood="happy"] .m-happy-eyes { opacity: 1; transform: scale(1); }
+.pouch-mascot[data-mood="happy"] .m-brow { opacity: 0; }
+.pouch-mascot[data-mood="happy"] .m-cheeks { opacity: 0.65; }
+.pouch-mascot[data-mood="happy"] .m-smile { opacity: 0; transform: scale(0.7); }
+.pouch-mascot[data-mood="happy"] .m-open { opacity: 1; transform: scale(1); }
+.pouch-mascot[data-mood="happy"] .m-coin { animation: pouch-coin 1.05s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.pouch-mascot[data-mood="happy"] .m-tassels { animation: pouch-sway 0.85s ease-in-out infinite; }
+
+/* alert: shake, wide eyes, angled brows, wavy mouth, sweat drop */
+.pouch-mascot[data-mood="alert"] .m-pouch {
+  animation: pouch-shake 0.5s ease-in-out, pouch-breathe 2.4s ease-in-out 0.5s infinite;
+}
+.pouch-mascot[data-mood="alert"] .m-eye-wrap { transform: scale(1.16) translateY(-1px); }
+.pouch-mascot[data-mood="alert"] .m-brow-l { transform: rotate(14deg) translateY(-1px); }
+.pouch-mascot[data-mood="alert"] .m-brow-r { transform: rotate(-14deg) translateY(-1px); }
+.pouch-mascot[data-mood="alert"] .m-smile { opacity: 0; transform: scale(0.7); }
+.pouch-mascot[data-mood="alert"] .m-wavy { opacity: 1; transform: scale(1); }
+.pouch-mascot[data-mood="alert"] .m-sweat { opacity: 1; animation: pouch-sweat 1.6s ease-in infinite; }
+.pouch-mascot[data-mood="alert"] .m-tassels { animation-duration: 1.4s; }
+
+/* oops: slumps down, half-lidded eyes, droopy brows, small frown */
+.pouch-mascot[data-mood="oops"] .m-pouch { animation: none; transform: translateY(2px) scale(1.02, 0.955); }
+.pouch-mascot[data-mood="oops"] .m-shadow { transform: scale(1.05); }
+.pouch-mascot[data-mood="oops"] .m-eye-wrap { transform: translateY(2.2px) scaleY(0.7); }
+.pouch-mascot[data-mood="oops"] .m-brow-l { transform: translateY(1.6px) rotate(-16deg); }
+.pouch-mascot[data-mood="oops"] .m-brow-r { transform: translateY(1.6px) rotate(16deg); }
+.pouch-mascot[data-mood="oops"] .m-smile { opacity: 0; transform: scale(0.7); }
+.pouch-mascot[data-mood="oops"] .m-frown { opacity: 1; transform: scale(1); }
+.pouch-mascot[data-mood="oops"] .m-tassels { animation: none; transform: rotate(4deg); }
+
+@keyframes pouch-breathe {
+  0%, 100% { transform: scale(1, 1); }
+  50% { transform: scale(1.022, 0.982) translateY(1px); }
+}
+@keyframes pouch-shadow {
+  0%, 100% { transform: scaleX(1); opacity: 0.13; }
+  50% { transform: scaleX(0.94); opacity: 0.1; }
+}
+@keyframes pouch-shadow-bounce {
+  0%, 100% { transform: scaleX(1); }
+  35% { transform: scaleX(0.8); opacity: 0.08; }
+  65% { transform: scaleX(1.05); }
+}
+@keyframes pouch-blink {
+  0%, 92%, 100% { transform: scaleY(1); }
+  95%, 97% { transform: scaleY(0.08); }
+}
+@keyframes pouch-sway {
+  0%, 100% { transform: rotate(-3deg); }
+  50% { transform: rotate(4deg); }
+}
+@keyframes pouch-think {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(-2px) scale(1.02, 0.975); }
+}
+@keyframes pouch-bounce {
+  0% { transform: translateY(0) scale(1, 1); }
+  25% { transform: translateY(4px) scale(1.05, 0.94); }
+  55% { transform: translateY(-9px) scale(0.97, 1.05); }
+  78% { transform: translateY(1px) scale(1.02, 0.985); }
+  100% { transform: translateY(0) scale(1, 1); }
+}
+@keyframes pouch-shake {
+  0%, 100% { transform: translateX(0) rotate(0); }
+  20% { transform: translateX(-2.6px) rotate(-2deg); }
+  40% { transform: translateX(2.6px) rotate(2deg); }
+  60% { transform: translateX(-1.8px) rotate(-1.2deg); }
+  80% { transform: translateX(1.6px) rotate(1deg); }
+}
+@keyframes pouch-sweat {
+  0% { transform: translateY(0); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translateY(9px); opacity: 0; }
+}
+@keyframes pouch-coin {
+  0% { opacity: 0; transform: translateY(8px) scale(0.4) rotate(-25deg); }
+  25% { opacity: 1; transform: translateY(-12px) scale(1.08) rotate(8deg); }
+  55% { opacity: 1; transform: translateY(-18px) scale(1) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(-6px) scale(0.85) rotate(10deg); }
+}
+@keyframes pouch-spark {
+  0%, 100% { transform: translateY(0) scale(0.8); opacity: 0.35; }
+  50% { transform: translateY(-4px) scale(1.15); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pouch-mascot, .pouch-mascot * { animation: none !important; transition: none !important; }
+}
 .m-sheet-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.4); display: flex; align-items: flex-end; justify-content: center; }
 .m-sheet { width: 100%; max-width: 520px; max-height: 90dvh; overflow-y: auto; overscroll-behavior: contain; background: #fff; border-radius: 26px 26px 0 0; padding: 18px 18px calc(18px + env(safe-area-inset-bottom, 0px)); }

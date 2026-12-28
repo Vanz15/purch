@@ -122,6 +122,8 @@ class ChatResponse(BaseModel):
     awaiting_wallet: bool = False
     # AI-ask rate limit state after this request (see app.services.rate_limit).
     usage: dict | None = None
+    # Mascot expression: idle | curious | happy | alert | oops.
+    mood: str = "idle"
 
 
 class ChooseWalletRequest(BaseModel):
@@ -500,6 +502,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     meta = ""
     fatal_error = False
     last_tx: dict = {}
+    mood = ""
 
     try:
         has_llm_key = bool(
@@ -556,10 +559,18 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
 
         if debt_answer:
             response_text = debt_answer
+            if "Lent ₱" in debt_answer or "Borrowed ₱" in debt_answer:
+                mood = "happy"
+            elif debt_answer.lower().startswith("how much"):
+                mood = "curious"
+            else:
+                mood = "oops"
         elif wallet_answer:
             response_text = wallet_answer
+            mood = "idle"
         elif conv_reply is not None:
             response_text, meta, fatal_error = conv_reply
+            mood = "happy"
         else:
             # ---- Branch 5: pending edit confirmation ------------------------
             edit_reply = None
@@ -588,10 +599,12 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
 
             if edit_reply is not None:
                 response_text, meta, fatal_error = edit_reply
+                mood = "happy" if response_text.startswith(("Deleted.", "Updated!")) else "oops"
             else:
                 # ---- Branch 6: full agent round-trip -----------------------
                 result = backend.run_agent(user_id, prompt, req.history)
                 response_text = result.get("response") or ""
+                mood = str(result.get("mood") or "")
                 if result.get("wallet_changed"):
                     _invalidate_analytics_cache(user_id)
                 if result.get("pending_conversion"):
@@ -709,6 +722,18 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
                     "Which wallet did this come from? Tap one below."
                 )
 
+    # Mascot mood for this answer: errors droop, follow-up questions look
+    # curious, pending wallet/edit/conversion asks look curious too.
+    if fatal_error:
+        mood = "oops"
+    elif awaiting_wallet or ctx.pending_edit or ctx.pending_conversion:
+        mood = "curious"
+    elif mood not in ("idle", "curious", "happy", "alert", "oops"):
+        if result.get("transactions") or result.get("wallet_changed"):
+            mood = "happy"
+        else:
+            mood = "idle"
+
     alert = backend.classify_alert(response_text)
 
     reply = ChatResponse(
@@ -721,6 +746,7 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
         wallet_choices=wallet_choices,
         awaiting_wallet=awaiting_wallet,
         usage=rate_limit.snapshot(user_id),
+        mood=mood,
     )
     if not fatal_error:
         _store_reply(user_id, req.client_request_id, reply.model_dump())
@@ -755,6 +781,7 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
             wallet_choices=_wallet_choice_payload(wallets),
             awaiting_wallet=True,
             pending_wallet=pending,
+            mood="oops",
         )
     # Restate what was logged so the answer after picking a wallet is complete.
     item = str(pending.get("item") or "purchase")
@@ -769,7 +796,7 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
     cat_part = f" ({category})" if category else ""
     summary = f"{verb}: {item} — ₱{amount:.2f}{cat_part}"
     note = wallet_backend.movement_note(updated, tx_type)
-    return ChatResponse(response=f"{summary}\n\n{note}")
+    return ChatResponse(response=f"{summary}\n\n{note}", mood="happy")
 
 
 @router.get("/usage")

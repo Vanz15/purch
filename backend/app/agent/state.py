@@ -25,3 +25,4 @@ class AgentState(TypedDict):
     history: Optional[list[dict]]    # recent chat turns for context
     focus_wallet: Optional[str]      # wallet touched by the previous clause/message
     wallet_changed: Optional[bool]   # wallet balance/name changed by this action
+    mood: Optional[str]              # mascot mood: idle/curious/happy/alert/oops

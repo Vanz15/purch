@@ -137,6 +137,8 @@ export interface ChatResponse {
   history?: Array<{ role: string; content: string }>;
   client_request_id?: string;
   usage?: ChatUsage | null;
+  /** Mascot expression: idle | curious | happy | alert | oops. */
+  mood?: string;
 }
 
 export interface AnalyticsResponse {

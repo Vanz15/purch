@@ -162,6 +162,7 @@ def test_transfer_and_empty_in_one_message(chat_env, monkeypatch):
     assert _bal(chat_env, "Cash") == pytest.approx(0)
     assert "Moved ₱500.00" in reply.response
     assert "Emptied Cash" in reply.response
+    assert reply.mood == "happy"
 
 
 def test_failed_clause_does_not_stop_later_clauses(chat_env, monkeypatch):
@@ -174,6 +175,7 @@ def test_failed_clause_does_not_stop_later_clauses(chat_env, monkeypatch):
     assert _bal(chat_env, "Gcash") == pytest.approx(1500)  # failed transfer changed nothing
     assert _bal(chat_env, "BDO") == pytest.approx(2000)
     assert _bal(chat_env, "Cash") == pytest.approx(0)      # later clause still ran
+    assert reply.mood == "alert"
 
 
 def test_pronoun_followup_uses_previous_wallet_without_llm(chat_env, monkeypatch):
@@ -196,6 +198,21 @@ def test_unknown_wallet_does_not_touch_other_wallets(chat_env, monkeypatch):
     assert "Gcash" in reply.response  # lists real wallet names
     for name in ("Gcash", "Cash", "BDO", "Gotyme"):
         assert _bal(chat_env, name) != 500 or name == "Gotyme"  # nothing was set to 500
+    assert reply.mood == "oops"
+
+
+def test_missing_amount_wallet_reply_is_curious(chat_env, monkeypatch):
+    _script_decompose(chat_env, monkeypatch, [
+        {"action_type": "wallet_action", "raw_segment": "reset Gcash"},
+    ])
+    monkeypatch.setattr(chat_env["wallet_llm"], "extract_wallet_action", lambda *a, **k: {
+        "is_wallet_action": True, "action": "set_balance", "wallet_hint": "Gcash",
+        "to_wallet_hint": "", "new_name": "", "amount": 0, "amount_stated": False,
+        "adjust_direction": "none", "wallet_type": "none",
+    })
+    reply = _ask(chat_env, "reset Gcash")
+    assert "amount" in reply.response.lower()
+    assert reply.mood == "curious"
 
 
 def test_greedy_transfer_cannot_swallow_a_following_clause(chat_env, monkeypatch):
@@ -237,6 +254,7 @@ def test_choose_wallet_reply_includes_logged_transaction_summary(chat_env, monke
     _stub_log_tx(chat_env, monkeypatch, item="breakfast", amount=99, category="Food")
     reply = _ask(chat_env, "log breakfast 99")
     assert reply.awaiting_wallet is True
+    assert reply.mood == "curious"
     assert reply.pending_wallet and reply.pending_wallet.get("item") == "breakfast"
     assert reply.pending_wallet.get("category") == "Food"
 
@@ -250,6 +268,34 @@ def test_choose_wallet_reply_includes_logged_transaction_summary(chat_env, monke
     assert "On Hand" in picked.response
     assert "201.00" in picked.response
     assert _bal(chat_env, "On Hand") == pytest.approx(201)
+    assert picked.mood == "happy"
+
+
+def test_logged_expense_moods(chat_env, monkeypatch):
+    # Plain log → happy
+    _script_decompose(chat_env, monkeypatch, [{"action_type": "log_transaction", "raw_segment": "log coffee 150 gcash"}])
+    _stub_log_tx(chat_env, monkeypatch)
+    plain = _ask(chat_env, "log coffee 150 gcash", client_request_id="m1")
+    assert plain.mood == "happy"
+
+    # Over budget → alert
+    import db.models as db_models
+    monkeypatch.setattr(db_models, "get_budget", lambda uid, cat, period="monthly": 100)
+    monkeypatch.setattr(db_models, "get_month_spent", lambda uid, cat: 250)
+    over = _ask(chat_env, "log coffee 150 gcash", client_request_id="m2")
+    assert over.mood == "alert"
+
+
+def test_fallback_reply_is_curious_and_fatal_error_is_oops(chat_env, monkeypatch):
+    _script_decompose(chat_env, monkeypatch, [{"action_type": "chat", "raw_segment": "hello"}])
+    monkeypatch.setattr(chat_env["nodes"], "generate_fallback_reply", lambda *a, **k: "Hi. Try “coffee 150 gcash”.")
+    hi = _ask(chat_env, "hello", client_request_id="f1")
+    assert hi.mood == "curious"
+
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    broken = _ask(chat_env, "coffee 150", client_request_id="f2")
+    assert broken.mood == "oops"
 
 
 # --------------------------------------------------------------------------- #

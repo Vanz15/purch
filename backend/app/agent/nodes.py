@@ -14,6 +14,7 @@ def log_transaction_node(state: AgentState) -> AgentState:
     transaction_type (purchase/given/received/lent/borrowed)."""
     if looks_like_injection(state["message"]):
         state["is_purchase"] = False
+        state["mood"] = "oops"
         state["response"] = "I can only help with logging transactions, budgets, and spending questions."
         return state
 
@@ -21,6 +22,7 @@ def log_transaction_node(state: AgentState) -> AgentState:
 
     if extracted is None:
         state["is_purchase"] = False
+        state["mood"] = "oops"
         state["response"] = (
             "Couldn't pull a transaction from that. Try “fries 100 php” or "
             "“gave mom 200 pesos”. Or set budgets, check wallets, move or "
@@ -30,11 +32,13 @@ def log_transaction_node(state: AgentState) -> AgentState:
 
     if extracted.get("needs_clarification"):
         state["is_purchase"] = False
+        state["mood"] = "curious"
         state["response"] = str(extracted["needs_clarification"])
         return state
 
     if extracted["currency"] != "PHP":
         state["is_purchase"] = True
+        state["mood"] = "curious"
         state["pending_conversion"] = {
             "item": extracted["item"],
             "category": resolve_category(state["user_id"], extracted["category_hint"]),
@@ -145,6 +149,7 @@ def _finalize_transaction(state: AgentState) -> AgentState:
 
     # Budget check — only meaningful for outflows (purchase/given/lent).
     # Received/borrowed money doesn't count against a spending budget.
+    state["mood"] = "happy"
     if state.get("transaction_type") in (None, "purchase", "given", "lent"):
         limit = get_budget(state["user_id"], state["category"])
         if limit:
@@ -152,8 +157,10 @@ def _finalize_transaction(state: AgentState) -> AgentState:
             pct = spent / limit
             if pct >= 1.0:
                 response += f"\n\nOver {state['category']} budget: ₱{spent:.2f} / ₱{limit:.2f}."
+                state["mood"] = "alert"
             elif pct >= 0.8:
                 response += f"\n\n{state['category']} budget {pct*100:.0f}% used: ₱{spent:.2f} / ₱{limit:.2f}."
+                state["mood"] = "alert"
 
     state["response"] = response
     state["raw_segment"] = state.get("message", "")
@@ -186,7 +193,9 @@ def query_transactions_node(state: AgentState) -> AgentState:
         state["message"], categories=categories, history=state.get("history")
     )
 
+    state["mood"] = "idle"
     if filters["is_unclear"]:
+        state["mood"] = "oops"
         hint = filters.get("category_hint") or "that category"
         if categories:
             state["response"] = (
@@ -206,10 +215,12 @@ def query_transactions_node(state: AgentState) -> AgentState:
 
     if filters["query_type"] == "budget_remaining":
         if not filters["category"] or filters["category_mode"] == "exclude":
+            state["mood"] = "curious"
             state["response"] = "Budget tracking only works per specific category — try 'how much food budget is left'."
             return state
         limit_amt = get_budget(state["user_id"], filters["category"])
         if limit_amt is None:
+            state["mood"] = "curious"
             state["response"] = f"You haven't set a budget for {filters['category']} yet."
             return state
 
@@ -219,6 +230,7 @@ def query_transactions_node(state: AgentState) -> AgentState:
         # plainly instead of computing a percentage against zero.
         if limit_amt == 0:
             if spent > 0:
+                state["mood"] = "alert"
                 state["response"] = (
                     f"Your {filters['category']} budget is set to ₱0 — "
                     f"₱{spent:.2f} spent this month is all over budget."
@@ -228,6 +240,7 @@ def query_transactions_node(state: AgentState) -> AgentState:
             return state
         remaining = limit_amt - spent
         pct = spent / limit_amt
+        state["mood"] = "alert" if remaining < 0 else "idle"
 
         factual = (
             f"You're ₱{abs(remaining):.2f} over your {filters['category']} budget this month."
@@ -246,6 +259,7 @@ def query_transactions_node(state: AgentState) -> AgentState:
             item_hint=filters["item_hint"],
         )
         if result["count"] == 0:
+            state["mood"] = "curious"
             state["response"] = (
                 f"No transactions found for {category_label} in that period. "
                 "Try a wider date range, or check your categories with 'what categories do I have?'"
@@ -260,6 +274,7 @@ def query_transactions_node(state: AgentState) -> AgentState:
         start_date=filters["start_date"], end_date=filters["end_date"], item_hint=filters["item_hint"],
     )
     if result["count"] == 0:
+        state["mood"] = "curious"
         state["response"] = (
             f"No transactions found for {category_label} in that period. "
             "Try a wider date range, or ask about a different category."
@@ -273,6 +288,7 @@ def query_transactions_node(state: AgentState) -> AgentState:
 
 def fallback_reply_node(state: AgentState) -> AgentState:
     """Handles greetings/chat — anything with no financial action."""
+    state["mood"] = "curious"
     tone = get_user_tone(state["user_id"])
     try:
         state["response"] = generate_fallback_reply(
@@ -296,6 +312,9 @@ def wallet_action_node(state: AgentState) -> AgentState:
     focus = str(state.get("focus_wallet") or "")
     replies: list[str] = []
     changed = False
+    failure_alert = False
+    failure_soft = False
+    asked = False
     for clause in wallet_actions.split_clauses(state["message"]):
         reply, did_change, touched = wallet_actions.run_wallet_command(
             state["user_id"], clause, focus=focus
@@ -305,12 +324,28 @@ def wallet_action_node(state: AgentState) -> AgentState:
         if did_change:
             changed = True
         text = reply.strip()
-        if text:
-            replies.append(text)
-        else:
-            replies.append(f"Not done: “{clause}”. Not a wallet change I know.")
+        if not text:
+            text = f"Not done: “{clause}”. Not a wallet change I know."
+            failure_soft = True
+        elif "only has" in text.lower() or "can't " in text.lower():
+            failure_alert = True
+        elif text.lower().startswith(("couldn't", "not done", "no wallet")):
+            failure_soft = True
+        elif text.endswith("?") or text.lower().startswith(("what ", "how ", "from ", "to ", "rename ", "name ")):
+            asked = True
+        replies.append(text)
     state["focus_wallet"] = focus
     state["wallet_changed"] = bool(state.get("wallet_changed")) or changed
+    if failure_alert:
+        state["mood"] = "alert"
+    elif failure_soft:
+        state["mood"] = "oops"
+    elif changed:
+        state["mood"] = "happy"
+    elif asked:
+        state["mood"] = "curious"
+    else:
+        state["mood"] = "idle"
     state["response"] = (
         "\n".join(replies)
         if replies
@@ -329,11 +364,13 @@ def budget_action_node(state: AgentState) -> AgentState:
 
     parsed = extract_budget_action(state["message"], state.get("history"))
     if parsed is None:
+        state["mood"] = "oops"
         state["response"] = (
             "I couldn't figure out the budget action — try 'set food budget "
             "to 3000', 'remove my food budget', or 'delete my food budget'."
         )
         return state
+    state["mood"] = "happy"
 
     category = resolve_category(state["user_id"], parsed["category_hint"])
     action = parsed["action"]
@@ -363,15 +400,18 @@ def edit_transaction_node(state: AgentState) -> AgentState:
 
     parsed = extract_edit(state["message"], state.get("history"))
     if parsed is None:
+        state["mood"] = "curious"
         state["response"] = "Which transaction should I change? Mention the item or amount, e.g. 'change coffee to ₱150' or 'delete the coffee'."
         return state
 
     if parsed["action"] == "update" and parsed["new_amount"] is None and parsed["new_category"] is None:
+        state["mood"] = "curious"
         state["response"] = "What should I change it to? e.g. 'change coffee to ₱150' or 'delete that'."
         return state
 
     candidates = find_best_match_transaction(state["user_id"], parsed["item_hint"], limit=1)
     if not candidates:
+        state["mood"] = "oops"
         state["response"] = (
             "I couldn't find a matching transaction. Try naming the item more "
             "specifically, e.g. 'change the coffee from yesterday to 150'."
@@ -379,6 +419,7 @@ def edit_transaction_node(state: AgentState) -> AgentState:
         return state
 
     match = candidates[0]
+    state["mood"] = "curious"
     new_category = None
     if parsed.get("new_category"):
         from app.services.category_resolution import resolve_category
@@ -428,6 +469,7 @@ def confirm_edit_node(state: AgentState) -> AgentState:
             category=edit["new_category"],
         )
         state["response"] = "Updated!" if ok else "I couldn't find that transaction anymore."
+    state["mood"] = "happy" if ok else "oops"
     state["pending_edit"] = None
     return state
 

@@ -68,6 +68,7 @@ def _new_segment_state(
         "history": history or [],
         "focus_wallet": "",
         "wallet_changed": False,
+        "mood": None,
     }
 
 
@@ -80,7 +81,7 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
         "pending_conversion", "pending_edit", "transaction_id",
         "category", "amount", "item", "currency", "tx_date",
         "transaction_type", "intent", "is_purchase", "wallet_name",
-        "wallet_note",
+        "wallet_note", "mood",
     ):
         value = result.get(key)
         if value is not None:
