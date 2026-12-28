@@ -49,9 +49,27 @@ def _snapshot_locked(events: list[float], now: float) -> dict:
     }
 
 
+def _persistent():
+    """Persistent per-account ledger (Postgres chat_asks) when available, else None."""
+    try:
+        from app.services import chat_store
+
+        if chat_store.available():
+            return chat_store
+    except Exception:
+        pass
+    return None
+
+
 def snapshot(user_id: str, now: float | None = None) -> dict:
     """Current usage without spending an ask."""
     now = time.time() if now is None else now
+    store = _persistent()
+    if store is not None:
+        try:
+            return store.asks_snapshot(user_id, now)
+        except Exception:
+            pass
     with _lock:
         events = _prune(_asks.get(user_id, []), now)
         if events:
@@ -68,6 +86,12 @@ def consume(user_id: str, now: float | None = None) -> tuple[bool, dict]:
     the snapshot's reset_* fields say when the next slot opens.
     """
     now = time.time() if now is None else now
+    store = _persistent()
+    if store is not None:
+        try:
+            return store.asks_consume(user_id, now)
+        except Exception:
+            pass
     with _lock:
         events = _prune(_asks.get(user_id, []), now)
         before = _snapshot_locked(events, now)

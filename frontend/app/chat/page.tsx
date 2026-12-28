@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Menu, Send, Trash2, X } from "lucide-react";
-import { api, ChatResponse, ChatUsage, WalletRow, invalidateClientCache } from "@/lib/api";
+import { api, ChatResponse, ChatUsage, ServerChatMeta, WalletRow, invalidateClientCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
@@ -40,7 +40,16 @@ type Answer = {
 };
 type Version = { text: string; time: string; answer: Answer | null };
 type Turn = { id: string; versions: Version[]; active: number };
-type Chat = { id: string; title: string; pinned?: boolean; updatedAt: number; generating?: boolean; turns: Turn[] };
+type Chat = {
+  id: string;
+  title: string;
+  pinned?: boolean;
+  updatedAt: number;
+  generating?: boolean;
+  turns: Turn[];
+  syncedAt?: number; // server updatedAt (ms) this copy matches
+  needsLoad?: boolean; // metadata from another device; full turns not fetched yet
+};
 type HistoryItem = { role: "user" | "assistant"; content: string };
 
 function normalizeTurns(input: unknown): Turn[] {
@@ -95,6 +104,8 @@ function loadChatStore(userId: string): { chats: Chat[]; activeId: string } {
           pinned: !!c.pinned,
           updatedAt: Number(c.updatedAt) || Date.now(),
           generating: !!c.generating,
+          syncedAt: c.syncedAt ? Number(c.syncedAt) : undefined,
+          needsLoad: false,
           turns: normalizeTurns(c.turns),
         }));
       const activeId = chats.some((c) => c.id === parsed.activeId) ? String(parsed.activeId) : chats[0]?.id || "";
@@ -175,6 +186,7 @@ export default function ChatPage() {
   const [error, setError] = useState("");
   const [firstName, setFirstName] = useState("there");
   const [usage, setUsage] = useState<ChatUsage | null>(null);
+  const [threadLoading, setThreadLoading] = useState(false);
   const [hasDebitWallets, setHasDebitWallets] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -238,6 +250,124 @@ export default function ChatPage() {
     saveChatStore(auth.userId, chats, activeId);
   }, [chats, activeId, auth.ready, auth.userId, loaded]);
 
+  // ---- Cross-device sync: merge the account's server chats on load -------
+  useEffect(() => {
+    if (!auth.ready || !loaded || !auth.userId) return;
+    let cancelled = false;
+    api.chats
+      .list()
+      .then((res) => {
+        if (cancelled || !res?.chats) return;
+        const metas = res.chats as ServerChatMeta[];
+        const byId = new Map(metas.map((m) => [m.id, m]));
+        setChats((prev) => {
+          const next = prev.map((c) => {
+            const meta = byId.get(c.id);
+            if (!meta) return c;
+            const remoteAt = Number(meta.updatedAt) || 0;
+            const base = { ...c, syncedAt: Math.max(c.syncedAt || 0, remoteAt) };
+            const remoteNewer = remoteAt > c.updatedAt + 1200;
+            if (meta.turnCount > 0 && (c.turns.length === 0 ? remoteAt >= c.updatedAt - 1200 : remoteNewer)) {
+              return { ...base, title: meta.title || c.title, pinned: !!meta.pinned, updatedAt: remoteAt, needsLoad: true };
+            }
+            return base;
+          });
+          const known = new Set(next.map((c) => c.id));
+          for (const m of metas) {
+            if (!m.turnCount || known.has(m.id)) continue;
+            next.push({
+              id: m.id,
+              title: m.title || "",
+              pinned: !!m.pinned,
+              updatedAt: Number(m.updatedAt) || Date.now(),
+              generating: false,
+              syncedAt: Number(m.updatedAt) || 0,
+              turns: [],
+              needsLoad: true,
+            });
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        /* server history not available yet: stay local-only */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.ready, auth.userId, loaded]);
+
+  // Fetch full turns when the active chat came from another device.
+  useEffect(() => {
+    if (!loaded || !activeId) return;
+    const target = chats.find((c) => c.id === activeId);
+    if (!target || !target.needsLoad) return;
+    let cancelled = false;
+    setThreadLoading(true);
+    api.chats
+      .get(activeId)
+      .then((res) => {
+        if (cancelled) return;
+        const remote = res?.chat;
+        setChats((prev) =>
+          prev.map((x) =>
+            x.id === activeId
+              ? {
+                  ...x,
+                  needsLoad: false,
+                  title: remote?.title || x.title,
+                  pinned: !!remote?.pinned,
+                  updatedAt: Number(remote?.updatedAt) || x.updatedAt,
+                  syncedAt: Math.max(x.syncedAt || 0, Number(remote?.updatedAt) || 0),
+                  turns: normalizeTurns(remote?.turns || []),
+                }
+              : x
+          )
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setChats((prev) => prev.map((x) => (x.id === activeId ? { ...x, needsLoad: false } : x)));
+      })
+      .finally(() => {
+        if (!cancelled) setThreadLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      setThreadLoading(false);
+    };
+  }, [loaded, activeId, chats]);
+
+  // Debounced push of locally changed chats to the account's server history.
+  useEffect(() => {
+    if (!auth.ready || !loaded || !auth.userId) return;
+    const dirty = chats.filter((c) => c.turns.length > 0 && (!c.syncedAt || c.updatedAt > c.syncedAt));
+    if (dirty.length === 0) return;
+    const timer = window.setTimeout(() => {
+      for (const c of dirty) {
+        const sentAt = c.updatedAt;
+        api.chats
+          .save(c.id, {
+            title: c.title,
+            pinned: !!c.pinned,
+            generating: !!c.generating,
+            turns: c.turns.slice(-MAX_TURNS_PER_CHAT),
+          })
+          .then((res) => {
+            const serverAt = Number(res?.updatedAt) || Date.now();
+            setChats((prev) =>
+              prev.map((x) =>
+                x.id === c.id ? { ...x, syncedAt: Math.max(sentAt, serverAt) } : x
+              )
+            );
+          })
+          .catch(() => {
+            /* offline / table not migrated yet: local copy stays */
+          });
+      }
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [chats, auth.ready, auth.userId, loaded]);
+
   // Pin the thread to the newest message.
   useEffect(() => {
     const el = scrollRef.current;
@@ -289,11 +419,15 @@ export default function ChatPage() {
 
   function clearChat() {
     if (busyRef.current) return;
+    const id = activeId;
     setChats((prev) =>
       prev.map((c) =>
-        c.id === activeId ? { ...c, title: "", generating: true, updatedAt: Date.now(), turns: [] } : c
+        c.id === activeId
+          ? { ...c, title: "", generating: true, updatedAt: Date.now(), turns: [], syncedAt: undefined, needsLoad: false }
+          : c
       )
     );
+    void api.chats.remove(id).catch(() => {});
     setDraft("");
     setError("");
     firstScroll.current = true;
@@ -303,9 +437,9 @@ export default function ChatPage() {
   }
 
   function newChat() {
-    if (busyRef.current) return;
+    if (busyRef.current || threadLoading) return;
     const current = chats.find((c) => c.id === activeId);
-    if (!current || current.turns.length > 0) {
+    if (!current || current.turns.length > 0 || current.title) {
       const fresh = newDraft();
       setChats((prev) => [fresh, ...prev]);
       setActiveId(fresh.id);
@@ -342,6 +476,7 @@ export default function ChatPage() {
 
   function deleteChat(id: string) {
     setChats((prev) => prev.filter((c) => c.id !== id));
+    void api.chats.remove(id).catch(() => {});
     if (id === activeId) {
       setActiveId("");
       firstScroll.current = true;
@@ -418,7 +553,7 @@ export default function ChatPage() {
 
   async function send(value?: string) {
     const text = (value ?? draft).trim();
-    if (!text || busyRef.current || awaitingWallet || overLimit) return;
+    if (!text || busyRef.current || awaitingWallet || overLimit || threadLoading) return;
     const id = newId();
     const chatId = activeId;
     const history = buildHistory(turns);
@@ -514,23 +649,25 @@ export default function ChatPage() {
     );
   }
 
-  const composerDisabled = busy || awaitingWallet || overLimit;
+  const composerDisabled = busy || awaitingWallet || overLimit || threadLoading;
   // Live mood for the header / empty-state mascot: reacts to typing, waiting,
   // errors and the ask limit. Each finished answer keeps its own mood.
   const liveMood: MascotMood = overLimit
     ? "alert"
-    : busy
+    : busy || threadLoading
       ? "thinking"
       : awaitingWallet || draft.trim().length > 0
         ? "curious"
         : error
           ? "oops"
           : "idle";
-  const placeholder = awaitingWallet
-    ? "Pick an account above to continue…"
-    : overLimit
-      ? "Ask limit reached — try again when it resets…"
-      : "Ask about your money, or log an expense…";
+  const placeholder = threadLoading
+    ? "Loading chat from your account…"
+    : awaitingWallet
+      ? "Pick an account above to continue…"
+      : overLimit
+        ? "Ask limit reached — try again when it resets…"
+        : "Ask about your money, or log an expense…";
   const historyItems = chats.map((c) => ({
     id: c.id,
     title: c.title || undefined,
@@ -611,7 +748,12 @@ export default function ChatPage() {
             ref={scrollRef}
             className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4"
           >
-            {turns.length === 0 ? (
+            {threadLoading ? (
+              <div className="flex h-full flex-col items-center justify-center text-center">
+                <PouchMascot mood="thinking" size={76} />
+                <p className="m-0 mt-2 text-[13px] font-medium text-[#5f5f6e]">Loading chat from your account…</p>
+              </div>
+            ) : turns.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <PouchMascot mood={liveMood} size={92} className="mb-1 shrink-0" label="Purch assistant mascot" />
                 <p className="m-0 text-[18px] font-semibold tracking-[-0.02em] text-[#14141f]">

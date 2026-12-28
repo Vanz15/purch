@@ -141,6 +141,24 @@ async function retryFetch<T>(
   }
 }
 
+export interface ServerChatMeta {
+  id: string;
+  title: string;
+  pinned: boolean;
+  generating: boolean;
+  turnCount: number;
+  updatedAt: number;
+}
+
+export interface ServerChat {
+  id: string;
+  title: string;
+  pinned: boolean;
+  generating: boolean;
+  updatedAt: number;
+  turns: any[];
+}
+
 export interface WalletRow {
   id: number;
   name: string;
@@ -313,6 +331,17 @@ export const api = {
       }),
     promptChips: () => retryFetch<any>("/api/chat/prompt-chips"),
     usage: () => retryFetch<ChatUsage>("/api/chat/usage"),
+  },
+  chats: {
+    list: () => retryFetch<{ chats: ServerChatMeta[] }>("/api/chats"),
+    get: (id: string) => retryFetch<{ chat: ServerChat }>(`/api/chats/${encodeURIComponent(id)}`),
+    save: (id: string, body: { title: string; pinned: boolean; generating: boolean; turns: any[] }) =>
+      retryFetch<{ ok: boolean; updatedAt: number }>(`/api/chats/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
+    remove: (id: string) =>
+      retryFetch<{ ok: boolean }>(`/api/chats/${encodeURIComponent(id)}`, { method: "DELETE" }),
   },
   wallets: {
     list: (includeArchived = false) =>

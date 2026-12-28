@@ -412,11 +412,7 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
   position: relative;
   display: inline-block;
   flex: none;
-  overflow: hidden;
-  border-radius: 26%;
-  background: #faf6f1;
   line-height: 0;
-  box-shadow: 0 3px 10px rgba(24, 25, 37, 0.12), inset 0 0 0 1px rgba(24, 25, 37, 0.05);
 }
 .pouch-art {
   position: absolute;
@@ -426,7 +422,13 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
   will-change: transform;
   animation: mascot-idle 3.4s ease-in-out infinite;
 }
-.pouch-art > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pouch-art > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 3px rgba(24, 25, 37, 0.14));
+}
 .mascot-face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .pouch-mascot[data-mood="curious"] .pouch-art { animation: mascot-curious 2.6s ease-in-out infinite; }
 .pouch-mascot[data-mood="thinking"] .pouch-art { animation: mascot-think 1s ease-in-out infinite; }

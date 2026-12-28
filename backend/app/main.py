@@ -29,7 +29,7 @@ if _ROOT not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import analytics, chat, tone, wallets, guest, transactions, budgets, profile
+from app.routers import analytics, chat, chats, tone, wallets, guest, transactions, budgets, profile
 from app.services import bootstrap
 
 logging.basicConfig(level=logging.INFO)
@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="Purch API", version="009", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="010", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -71,6 +71,7 @@ app.add_middleware(
 )
 
 app.include_router(chat.router)
+app.include_router(chats.router)
 app.include_router(wallets.router)
 app.include_router(analytics.router)
 app.include_router(tone.router)
