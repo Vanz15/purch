@@ -66,3 +66,8 @@
 - Launch entrance: Hairline `LightWriting` (MIT, copied to components/hairline: light-writing.tsx + -path + -gl + -glyphs) mounted in root layout via `LaunchScreen`: writes "purch" in Purch purple (#5b4bc4 → #7c6edc → #a78bfa) on white, holds 700ms, fades out; once per browser-tab session (sessionStorage `purch:launch-seen:v1`), 4.5s safety-net dismiss.
 - Tests: `test_chat_multi_actions.py` (HTTP chat seam with stubbed LLM + real graph + SQLite wallets: multi-step, unsplit segment, transfer+empty, failed clause, pronoun follow-up, log+wallet, choose-wallet summary, clause splitter), `test_assistant_voice.py` (caveman prompts + no emoji), word-boundary wallet matching test. 57 passed, 25 skipped.
 - FastAPI version marker 006 (needs Render redeploy; frontend auto-deploys).
+
+## 2026-12-28 — 009 Wallet cards: overlapping deck with slide up/down
+
+- `WalletCardStack` reverted from the separated scroll-snap list to an overlapping deck: front card full-size at top, cards behind peek ~15px below each other (scale + brightness), max 3 visible.
+- Sliding the front card up or down (pointer/touch drag on the card, mouse wheel/trackpad with 420ms throttle, ↑/↓/Home/End) commits past 54px or 0.45px/ms: the card slides to the back of the deck and the next/previous card rises to the front through `onSelect`. Short drags snap back. Pointer cancel just snaps back. `.wallet-deck` / `.wallet-deck-card` / `.wallet-deck-front` CSS in globals.css (replaces .wallet-slider/.wallet-snap).

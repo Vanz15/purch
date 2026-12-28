@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 
 export interface StackCard {
   id: number;
@@ -28,20 +35,18 @@ export function cardColors(index: number): { color: string; ink: string } {
 
 const money = (n: number) => "₱" + Number(n || 0).toLocaleString("en-PH", { maximumFractionDigits: 2 });
 
-const CARD_H = 168;
-const GAP = 12;
-const PEEK = 52; // shows the next card's full title row above the gap
-const PITCH = CARD_H + GAP;
-
-function prefersReducedMotion() {
-  return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-}
+const CARD_H = 170;
+const PEEK = 22; // behind cards sit this far lower; with the scale they show ~15px each
+const MAX_VISIBLE_BEHIND = 3;
+const SWIPE_DISTANCE = 54; // px of vertical drag that commits a change
+const SWIPE_VELOCITY = 0.45; // px/ms flick threshold
 
 /**
- * Vertical account card deck: slide (touch, wheel, trackpad) or use ↑/↓ to
- * bring the next account to the front. The active card sits full-size in the
- * middle with every label visible; neighbours peek above/below, dimmed.
- * Original component inspired by prav.in's Wallet Stack — no paid code copied.
+ * Overlapping account card deck: cards sit stacked with the front one
+ * full-size and the others peeking a little below it. Slide the front card
+ * up or down (touch/pointer drag, wheel/trackpad, or arrow keys) to send it
+ * to the back and bring the next card forward. Original component inspired
+ * by prav.in's Wallet Stack — no paid code copied.
  */
 export function WalletCardStack({
   cards,
@@ -54,39 +59,30 @@ export function WalletCardStack({
   onSelect: (id: number) => void;
   holder?: string;
 }) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const count = cards.length;
   const initialIndex = Math.max(0, cards.findIndex((c) => c.id === selectedId));
   const [active, setActive] = useState(initialIndex);
+  const [dy, setDy] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const activeRef = useRef(initialIndex);
-  const suppress = useRef(false);
-  const suppressTimer = useRef<number | null>(null);
+  const draggingRef = useRef(false);
+  const pointerRef = useRef<{ id: number; startY: number; startT: number } | null>(null);
+  const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const deckRef = useRef<HTMLDivElement>(null);
   const lastSelected = useRef<number | null | undefined>(undefined);
   const lastCount = useRef(-1);
+  const lastWheelAt = useRef(0);
 
   const goTo = useCallback(
-    (index: number, scroll = true, focusButton = false) => {
+    (index: number, focusButton = false) => {
       const n = cards.length;
       if (n === 0) return;
-      const i = Math.max(0, Math.min(n - 1, index));
+      const i = ((index % n) + n) % n;
       const card = cards[i];
       activeRef.current = i;
-      lastSelected.current = card?.id ?? null;
+      lastSelected.current = card.id;
       setActive(i);
-      if (card && card.id !== selectedId) onSelect(card.id);
-      const el = scrollerRef.current;
-      if (el && scroll && n > 1) {
-        suppress.current = true;
-        if (suppressTimer.current) window.clearTimeout(suppressTimer.current);
-        suppressTimer.current = window.setTimeout(() => {
-          suppress.current = false;
-        }, 480);
-        el.scrollTo({
-          top: i * PITCH,
-          behavior: prefersReducedMotion() ? "auto" : "smooth",
-        });
-      }
+      if (card.id !== selectedId) onSelect(card.id);
       if (focusButton) {
         window.requestAnimationFrame(() => btnRefs.current[i]?.focus({ preventScroll: true }));
       }
@@ -94,8 +90,7 @@ export function WalletCardStack({
     [cards, onSelect, selectedId]
   );
 
-  // Follow selections that come from outside (initial load, data refresh,
-  // the list shrinking after a delete) without fighting an in-progress swipe.
+  // Follow selections from outside (first load, refresh, list shrinking).
   useEffect(() => {
     const selChanged = lastSelected.current !== selectedId;
     const countChanged = lastCount.current !== count;
@@ -106,37 +101,75 @@ export function WalletCardStack({
     const idx = found >= 0 ? found : 0;
     activeRef.current = idx;
     setActive(idx);
-    const el = scrollerRef.current;
-    if (!el) return;
-    const target = idx * PITCH;
-    if (Math.abs(el.scrollTop - target) > 2) {
-      suppress.current = true;
-      if (suppressTimer.current) window.clearTimeout(suppressTimer.current);
-      el.scrollTop = target;
-      suppressTimer.current = window.setTimeout(() => {
-        suppress.current = false;
-      }, 120);
-    }
+    setDy(0);
+    setDragging(false);
+    draggingRef.current = false;
+    pointerRef.current = null;
   }, [cards, count, selectedId]);
 
-  useEffect(
-    () => () => {
-      if (suppressTimer.current) window.clearTimeout(suppressTimer.current);
-    },
-    []
-  );
+  // Mouse wheel / trackpad: one card per gesture tick (throttled).
+  useEffect(() => {
+    const el = deckRef.current;
+    if (!el || count < 2) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) < 8) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - lastWheelAt.current < 420) return;
+      lastWheelAt.current = now;
+      goTo(activeRef.current + (e.deltaY > 0 ? 1 : -1));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [count, goTo]);
 
-  function handleScroll() {
-    if (suppress.current) return;
-    const el = scrollerRef.current;
-    if (!el || count === 0) return;
-    const i = Math.max(0, Math.min(count - 1, Math.round(el.scrollTop / PITCH)));
-    if (i !== activeRef.current) {
-      activeRef.current = i;
-      lastSelected.current = cards[i]?.id ?? null;
-      setActive(i);
-      if (cards[i]) onSelect(cards[i].id);
+  function handlePointerDown(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (count < 2) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* older browsers */
     }
+    pointerRef.current = { id: e.pointerId, startY: e.clientY, startT: performance.now() };
+  }
+
+  function handlePointerMove(e: ReactPointerEvent<HTMLButtonElement>) {
+    const p = pointerRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    const d = e.clientY - p.startY;
+    if (!draggingRef.current) {
+      if (Math.abs(d) < 5) return;
+      draggingRef.current = true;
+      setDragging(true);
+    }
+    setDy(d);
+  }
+
+  function finishDrag(e: ReactPointerEvent<HTMLButtonElement>) {
+    const p = pointerRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    pointerRef.current = null;
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    const d = e.clientY - p.startY;
+    const dt = Math.max(1, performance.now() - p.startT);
+    const velocity = d / dt;
+    const commit = Math.abs(d) >= SWIPE_DISTANCE || Math.abs(velocity) >= SWIPE_VELOCITY;
+    // Re-enable the transition first so the card eases to its new place
+    // (front if snapped back, back of the deck if the swipe committed).
+    setDragging(false);
+    setDy(0);
+    if (commit) goTo(activeRef.current + (d < 0 ? 1 : -1));
+  }
+
+  function cancelDrag(e: ReactPointerEvent<HTMLButtonElement>) {
+    const p = pointerRef.current;
+    if (!p || p.id !== e.pointerId) return;
+    pointerRef.current = null;
+    draggingRef.current = false;
+    setDragging(false);
+    setDy(0);
   }
 
   function handleKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
@@ -148,41 +181,55 @@ export function WalletCardStack({
     else if (e.key === "End") next = count - 1;
     if (next === null) return;
     e.preventDefault();
-    goTo(next, true, true);
+    goTo(next, true);
   }
 
   if (count === 0) return null;
   const safeActive = Math.min(active, count - 1);
   const multi = count > 1;
-  const pad = multi ? PEEK : 0;
+  const visibleBehind = Math.min(count - 1, MAX_VISIBLE_BEHIND);
+  const draggingActive = dragging;
 
   return (
     <div
-      ref={scrollerRef}
+      ref={deckRef}
       tabIndex={0}
       role="group"
-      aria-label="Accounts. Slide up or down, or use the arrow keys, to bring another account to the front."
-      className="wallet-slider relative mx-auto w-full max-w-[340px] overflow-y-auto rounded-[24px]"
-      style={{
-        height: CARD_H + pad * 2,
-        paddingTop: pad,
-        paddingBottom: pad,
-        scrollSnapType: multi ? "y mandatory" : "none",
-      }}
-      onScroll={handleScroll}
+      aria-label="Accounts. Slide the front card up or down, or use the arrow keys, to bring another account to the front."
+      className="wallet-deck relative mx-auto w-full max-w-[340px] rounded-[24px] outline-none focus-visible:ring-2 focus-visible:ring-[#c7b8ff] focus-visible:ring-offset-4"
+      style={{ height: CARD_H + visibleBehind * PEEK + 6 }}
       onKeyDown={handleKeyDown}
     >
       {cards.map((card, i) => {
         const isActive = i === safeActive;
+        const rank = (i - safeActive + count) % count;
+        const hidden = rank > MAX_VISIBLE_BEHIND;
+        let y = rank * PEEK;
+        let scale = 1 - Math.min(rank, MAX_VISIBLE_BEHIND + 1) * 0.04;
+        let opacity = hidden ? 0 : rank === 0 ? 1 : 0.96;
+        let brightness = rank === 0 ? 1 : 0.86;
+        let z = count - rank;
+        if (isActive && draggingActive) {
+          y = dy;
+          scale = 1 - Math.min(Math.abs(dy) / 1600, 0.04);
+          opacity = 1 - Math.min(Math.abs(dy) / 480, 0.22);
+          brightness = 1;
+          z = count + 1;
+        }
         return (
           <div
             key={card.id}
-            className="wallet-snap"
+            className="wallet-deck-card absolute inset-x-0 top-0"
+            data-dragging={isActive && draggingActive ? "true" : undefined}
             style={{
               height: CARD_H,
-              marginBottom: i < count - 1 ? GAP : 0,
-              scrollSnapAlign: "center",
-              scrollSnapStop: "always",
+              zIndex: z,
+              opacity,
+              transform: `translateY(${y}px) scale(${scale})`,
+              transformOrigin: "top center",
+              filter: `brightness(${brightness})`,
+              pointerEvents: hidden ? "none" : "auto",
+              transition: dragging ? "none" : undefined,
             }}
           >
             <button
@@ -194,20 +241,23 @@ export function WalletCardStack({
               aria-current={isActive ? "true" : undefined}
               aria-label={`${card.name}, ${card.typeLabel}, balance ${money(card.balance)}${isActive ? " (front card)" : ". Select to bring to the front."}`}
               onClick={() => {
-                if (!isActive) goTo(i, true, false);
+                if (!isActive) goTo(i);
               }}
-              className="wallet-card relative block h-full w-full rounded-[22px] p-5 text-left"
+              onPointerDown={isActive ? handlePointerDown : undefined}
+              onPointerMove={isActive ? handlePointerMove : undefined}
+              onPointerUp={isActive ? finishDrag : undefined}
+              onPointerCancel={isActive ? cancelDrag : undefined}
+              className={`wallet-card relative block h-full w-full select-none rounded-[22px] p-5 text-left ${
+                isActive && multi ? "wallet-deck-front" : ""
+              }`}
               style={{
                 background: card.color,
                 color: card.ink,
                 border: "1px solid rgba(255,255,255,0.10)",
-                transform: `scale(${isActive ? 1 : 0.93})`,
-                transformOrigin: "center center",
-                opacity: isActive ? 1 : 0.62,
                 boxShadow: isActive
                   ? "0 18px 38px rgba(12, 12, 24, 0.26), 0 1px 0 rgba(255,255,255,0.14) inset"
                   : "0 6px 16px rgba(12, 12, 24, 0.10)",
-                cursor: isActive ? "default" : "pointer",
+                cursor: isActive ? (multi ? "grab" : "default") : "pointer",
               }}
             >
               <div className="flex items-start justify-between gap-3">
@@ -220,7 +270,7 @@ export function WalletCardStack({
                 </span>
               </div>
               <div className="mt-1.5 truncate text-[12px] opacity-70">
-                {card.note || (isActive ? "Balance today" : "Slide up or down to switch")}
+                {card.note || (isActive && multi ? "Slide up or down to switch" : "Balance today")}
               </div>
               <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
                 <span className="text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums">
