@@ -64,7 +64,14 @@ export function Brand({
     size === "lg" ? "text-[26px]" : size === "sm" ? "text-[20px]" : "text-[22px]";
   return (
     <div className="flex items-center gap-2">
-      {mark && <PurchIcon size={28} rounded />}
+      {mark && (
+        <span
+          className="flex h-7 w-7 items-center justify-center rounded-lg font-sans font-bold text-[15px]"
+          style={{ background: C.ink, color: C.gold }}
+        >
+          P
+        </span>
+      )}
       <span
         className={`${sizeCls} font-semibold`}
         style={{ fontFamily: "'Playfair Display', Georgia, serif", fontWeight: 600, fontStyle: "italic", letterSpacing: "-0.02em", color: "#171717" }}
@@ -93,7 +100,6 @@ export function ToneChip({ tone }: { tone: string }) {
 
 import { PanelLeftClose, PanelLeftOpen, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { PurchIcon } from "@/components/PurchIcon";
 
 // Dock order: Home · Wallets · + · Chat · Log. Plan lives behind the profile icon.
 const NAV = [
@@ -207,7 +213,9 @@ export function PageShell({
         }}>
           {/* Logo */}
           <Link href="/home" aria-label="Go to Home" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
-            <PurchIcon size={28} rounded />
+            <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <span style={{ fontSize: 14, fontWeight: 700, color: "#7C6EDC", fontFamily: "'Playfair Display', Georgia, serif" }}>P</span>
+            </div>
           </Link>
 
           {/* Nav links — icons only on small screens, icons+text on sm+ */}

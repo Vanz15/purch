@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
   <defs>
-    <radialGradient id="bg" cx="0.25" cy="0.2" r="1">
-      <stop offset="0" stop-color="#8b7be8" stop-opacity="0.6"/>
-      <stop offset="0.55" stop-color="#2a2650" stop-opacity="0.92"/>
-      <stop offset="1" stop-color="#1b1930"/>
+    <radialGradient id="bg" cx="0.28" cy="0.22" r="1">
+      <stop offset="0" stop-color="#8b7be8" stop-opacity="0.62"/>
+      <stop offset="0.55" stop-color="#2a2650" stop-opacity="0.94"/>
+      <stop offset="1" stop-color="#171628"/>
     </radialGradient>
-    <linearGradient id="body" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#b9a9ff"/>
+    <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="50" y1="12" x2="50" y2="114">
+      <stop offset="0" stop-color="#9484f0"/>
       <stop offset="0.45" stop-color="#7c6edc"/>
-      <stop offset="1" stop-color="#4f3fb8"/>
+      <stop offset="1" stop-color="#5b4bc4"/>
     </linearGradient>
-    <linearGradient id="ruffle" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#d9d0ff"/>
+    <linearGradient id="ruffle" gradientUnits="userSpaceOnUse" x1="50" y1="14" x2="50" y2="48">
+      <stop offset="0" stop-color="#c9bbff"/>
       <stop offset="1" stop-color="#8b7be8"/>
     </linearGradient>
     <radialGradient id="coin" cx="0.35" cy="0.3" r="0.9">
@@ -21,14 +21,36 @@
     </radialGradient>
   </defs>
   <rect width="200" height="200" fill="url(#bg)"/>
-  <ellipse cx="98" cy="176" rx="64" ry="10" fill="#0d0c1c" opacity="0.45"/>
-  <path d="M 86 70 C 80 56 86 44 90 36 C 96 44 99 46 103 34 C 109 42 112 46 116 36 C 122 46 126 56 122 70 Z" fill="url(#ruffle)"/>
-  <path d="M 88 68 C 66 76 46 98 44 128 C 42 158 68 174 100 174 C 132 174 158 158 156 128 C 154 98 134 76 112 68 C 104 74 96 74 88 68 Z" fill="url(#body)"/>
-  <path d="M 66 116 C 69 98 82 86 96 79" stroke="#ffffff" stroke-opacity="0.32" stroke-width="7" stroke-linecap="round" fill="none"/>
-  <path d="M 80 68 C 92 76 110 76 122 66" stroke="#ffb020" stroke-width="8" stroke-linecap="round" fill="none"/>
-  <circle cx="125" cy="67" r="8" fill="#ffb020"/>
-  <circle cx="133" cy="149" r="27" fill="#0d0c1c" opacity="0.3"/>
-  <circle cx="131" cy="144" r="26" fill="url(#coin)" stroke="#c97a00" stroke-width="2"/>
-  <circle cx="131" cy="144" r="19" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="2.5"/>
-  <text x="131" y="154" text-anchor="middle" font-size="28" font-weight="800" fill="#7a4b00" font-family="Inter, ui-sans-serif, system-ui, sans-serif">&#8369;</text>
+  <ellipse cx="100" cy="185" rx="52" ry="7" fill="#0b0a16" opacity="0.55"/>
+  <!-- pouch mascot (happy), same artwork as PouchMascot.tsx -->
+  <g transform="translate(25 4) scale(1.5)">
+    <ellipse cx="50" cy="118" rx="30" ry="4.5" fill="#0b0a16" opacity="0.32"/>
+    <path d="M 30 46 C 27 36 32 28 36 19 C 40 25 43 27 46 15 C 50 23 52 25 55 14 C 59 24 62 26 65 18 C 69 27 72 36 70 46 Z" fill="url(#ruffle)"/>
+    <path d="M 31 45 C 24 50 15 63 13 80 C 11 99 27 114 50 114 C 73 114 89 99 87 80 C 85 63 76 50 69 45 C 62 51 38 51 31 45 Z" fill="url(#body)"/>
+    <path d="M 40 46 L 38 35 M 50 47 L 50 31 M 60 46 L 62 35" stroke="#181925" stroke-opacity="0.16" stroke-width="2" stroke-linecap="round" fill="none"/>
+    <path d="M 23 72 C 24 61 30 53 39 48" stroke="#ffffff" stroke-opacity="0.3" stroke-width="4" stroke-linecap="round" fill="none"/>
+    <!-- happy arc eyes -->
+    <path d="M 30.5 79 Q 37 71 43.5 79" stroke="#181925" stroke-width="4.4" stroke-linecap="round" fill="none"/>
+    <path d="M 56.5 79 Q 63 71 69.5 79" stroke="#181925" stroke-width="4.4" stroke-linecap="round" fill="none"/>
+    <!-- cheeks -->
+    <ellipse cx="26.5" cy="89" rx="5" ry="3" fill="#ff9ec4" opacity="0.72"/>
+    <ellipse cx="73.5" cy="89" rx="5" ry="3" fill="#ff9ec4" opacity="0.72"/>
+    <!-- open smile -->
+    <path d="M 42.5 87 Q 50 101 57.5 87 Z" fill="#181925"/>
+    <ellipse cx="50" cy="94" rx="4" ry="2.1" fill="#ff7aa2"/>
+    <!-- drawstring + tassels -->
+    <g>
+      <path d="M 79 45 C 83 52 82 59 86 65" stroke="#ffb020" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <path d="M 79 45 C 76 52 78 58 76 63" stroke="#ffb020" stroke-width="3" stroke-linecap="round" fill="none"/>
+      <circle cx="86.5" cy="66.5" r="2.6" fill="#ffb020"/>
+      <circle cx="75.8" cy="64.4" r="2.6" fill="#ffb020"/>
+    </g>
+    <path d="M 23 45 C 35 51 62 51 79 44" stroke="#ffb020" stroke-width="4.2" stroke-linecap="round" fill="none"/>
+    <circle cx="79" cy="44" r="4.2" fill="#ffb020" stroke="#d98a00" stroke-width="1.4"/>
+  </g>
+  <!-- gold peso coin accent -->
+  <circle cx="163" cy="42" r="23" fill="#0b0a16" opacity="0.35"/>
+  <circle cx="160" cy="39" r="23" fill="url(#coin)" stroke="#c97a00" stroke-width="2.2"/>
+  <circle cx="160" cy="39" r="16.5" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="2.4"/>
+  <text x="160" y="48" text-anchor="middle" font-size="25" font-weight="800" fill="#7a4b00" font-family="Inter, ui-sans-serif, system-ui, sans-serif">&#8369;</text>
 </svg>

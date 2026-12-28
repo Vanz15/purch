@@ -5,11 +5,14 @@ import { useRouter } from "next/navigation";
 import { LightWriting } from "@/components/hairline/light-writing";
 import { preloadApp } from "@/lib/preload";
 
-// Plays once per browser-tab session, on first launch of the app.
-const SEEN_KEY = "purch:launch-seen:v1";
 // Deep violet → lavender → light violet, matching the Purch purple palette.
 export const LAUNCH_COLORS = ["#5b4bc4", "#7c6edc", "#a78bfa"];
 
+/**
+ * Entrance splash: plays on every full page load (root layout mounts once per
+ * SPA session, so tab switches inside the app don't replay it). While "purch"
+ * writes, preloadApp warms the core routes and data caches.
+ */
 export function LaunchScreen() {
   const router = useRouter();
   const [phase, setPhase] = useState<"hidden" | "writing" | "leaving">("hidden");
@@ -25,26 +28,12 @@ export function LaunchScreen() {
     if (dismissed.current) return;
     dismissed.current = true;
     setPhase("leaving");
-    later(() => {
-      setPhase("hidden");
-      try {
-        sessionStorage.setItem(SEEN_KEY, "1");
-      } catch {
-        /* private mode */
-      }
-    }, 520);
+    later(() => setPhase("hidden"), 520);
   }, [later]);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    let seen = false;
-    try {
-      seen = sessionStorage.getItem(SEEN_KEY) === "1";
-    } catch {
-      seen = false;
-    }
-    if (seen) return;
     setPhase("writing");
     // While "purch" writes, warm the next screens so they open with less loading.
     void preloadApp(router);
@@ -74,7 +63,7 @@ export function LaunchScreen() {
         glow={0.85}
         change="morph"
         loop={false}
-        onWritten={() => later(() => dismiss(), 700)}
+        onWritten={() => later(() => dismiss(), 650)}
         className="w-[min(76vw,420px)]"
       />
     </div>

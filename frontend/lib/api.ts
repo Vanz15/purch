@@ -15,64 +15,110 @@ function resolveApiUrl(): string {
   return origin;
 }
 
+// ---- Global network activity (drives the cold-start wake overlay) ----------
+export type NetActivity = { active: number; since: number | null };
+let netState: NetActivity = { active: 0, since: null };
+const netListeners = new Set<() => void>();
+
+function emitNet() {
+  netListeners.forEach((fn) => fn());
+}
+function beginNet() {
+  netState = { active: netState.active + 1, since: netState.since ?? Date.now() };
+  emitNet();
+}
+function endNet() {
+  const active = Math.max(0, netState.active - 1);
+  netState = { active, since: active > 0 ? netState.since : null };
+  emitNet();
+}
+/** Subscribe to "API requests in flight" (for the wake overlay). */
+export function subscribeNet(fn: () => void): () => void {
+  netListeners.add(fn);
+  return () => {
+    netListeners.delete(fn);
+  };
+}
+/** Stable snapshot; since = timestamp when the current busy stretch began. */
+export function getNetActivity(): NetActivity {
+  return netState;
+}
+
 async function authedFetch(
   path: string,
   init: RequestInit = {}
 ): Promise<any> {
-  const API_URL = resolveApiUrl();
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(init.headers as Record<string, string>),
-  };
+  beginNet();
+  try {
+    const API_URL = resolveApiUrl();
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(init.headers as Record<string, string>),
+    };
 
-  // 1) Prefer a real Supabase session token.
-  const supabase = createClient();
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (session) {
-    headers["Authorization"] = `Bearer ${session.access_token}`;
-  }
-
-  const res = await fetch(`${API_URL}${path}`, { ...init, headers });
-  if (res.status === 401) {
-    throw new Error("AUTH_REQUIRED");
-  }
-  if (!res.ok) {
-    let detail = "";
-    try {
-      const body = await res.json();
-      if (body?.detail) detail = `: ${typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)}`;
-    } catch {
-      /* non-JSON error body */
+    // 1) Prefer a real Supabase session token.
+    const supabase = createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session) {
+      headers["Authorization"] = `Bearer ${session.access_token}`;
     }
-    throw new Error(`API ${path} failed: ${res.status}${detail}`);
+
+    const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+    if (res.status === 401) {
+      throw new Error("AUTH_REQUIRED");
+    }
+    if (!res.ok) {
+      let detail = "";
+      try {
+        const body = await res.json();
+        if (body?.detail) detail = `: ${typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)}`;
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new Error(`API ${path} failed: ${res.status}${detail}`);
+    }
+    return res.json();
+  } finally {
+    endNet();
   }
-  return res.json();
 }
 
-// Retry-enabled wrapper — retries failed fetches up to 3 times with backoff
+// Retry-enabled wrapper. GETs are extra patient: Render's free server can be
+// asleep and answer 502/503/504 or drop the connection while it wakes up.
 async function retryFetch<T>(
   path: string,
   init: RequestInit = {},
   attempts = 3
 ): Promise<T> {
-  let lastErr: any;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      return await authedFetch(path, init);
-    } catch (e: any) {
-      lastErr = e;
-      // 4xx answers won't change on retry (auth, rate limit, validation).
-      if (e?.message === "AUTH_REQUIRED" || /failed: (400|401|403|409|422|429)\b/.test(String(e?.message || ""))) {
-        throw e;
-      }
-      if (i < attempts - 1) {
-        await new Promise((r) => setTimeout(r, Math.pow(2, i) * 500));
+  const method = String(init.method || "GET").toUpperCase();
+  // GETs ride out a Render free-tier cold start: 0.8+1.6+3.2+6.4+4×10s ≈ 52s.
+  const maxAttempts = method === "GET" ? 9 : attempts;
+  beginNet(); // whole logical call (including backoff waits) counts as busy
+  try {
+    let lastErr: any;
+    for (let i = 0; i < maxAttempts; i++) {
+      try {
+        return await authedFetch(path, init);
+      } catch (e: any) {
+        lastErr = e;
+        const msg = String(e?.message || "");
+        // 4xx answers won't change on retry (auth, rate limit, validation).
+        if (msg === "AUTH_REQUIRED" || /failed: (400|401|403|409|422|429)\b/.test(msg)) {
+          throw e;
+        }
+        const hasStatus = /^API \S+ failed: \d+/.test(msg);
+        const transient = !hasStatus || /failed: (408|500|502|503|504)\b/.test(msg);
+        if (!transient || i >= maxAttempts - 1) throw e;
+        // 0.8s, 1.6s, 3.2s, 6.4s, then 10s caps — rides out a cold-start 502 burst.
+        await new Promise((r) => setTimeout(r, Math.min(800 * Math.pow(2, i), 10000)));
       }
     }
+    throw lastErr;
+  } finally {
+    endNet();
   }
-  throw lastErr;
 }
 
 export interface WalletRow {

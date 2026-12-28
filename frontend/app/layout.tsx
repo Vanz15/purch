@@ -2,15 +2,21 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ToastProvider } from "@/lib/ui";
 import { LaunchScreen } from "@/components/LaunchScreen";
+import { ServerWakeOverlay } from "@/components/ServerWakeOverlay";
 
 export const metadata: Metadata = {
   title: "Purch — Budget tracking, reimagined",
   description:
     "Log expenses the way you text — casually. Purch extracts the item, amount, and category, and reacts in the tone you pick.",
+  applicationName: "Purch",
   icons: {
-    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
     shortcut: "/icon.svg",
-    apple: "/icon.svg",
+    apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
   },
 };
 
@@ -36,6 +42,7 @@ export default function RootLayout({
             {children}
           </div>
         </ToastProvider>
+        <ServerWakeOverlay />
       </body>
     </html>
   );
