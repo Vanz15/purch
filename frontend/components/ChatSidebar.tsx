@@ -231,7 +231,7 @@ export function ChatSidebar() {
           <div className="leading-tight">
             <div className="text-[13px] font-semibold truncate max-w-[140px]">{guestLabel}</div>
             <div className="text-[10px] uppercase tracking-[0.08em] text-[color:var(--purch-taupe)]">
-              Guest session
+              Signed in
             </div>
           </div>
         </div>

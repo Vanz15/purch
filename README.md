@@ -80,3 +80,13 @@ GitHub branch `vercel-migration` is production. Frontend and backend are separat
 ## History
 
 The earlier Reflex app is at the git tag `reflex-final`, and the Streamlit app before it is at `streamlit-v1`.
+
+## 001 mobile shell (2026-12-28)
+
+- New screens: `/onboarding`, `/home`, `/log`, `/plan`. `/analytics` redirects to `/home`; `/wallets` stays reachable from Plan.
+- Shell: dark mobile dock (Home · Log · + · Chat · Plan) rendered by `PageShell`; desktop keeps the pill navbar.
+- Profile: one JSON document per user in `user_profiles` via `GET/PUT /api/profile` (`backend/app/routers/profile.py`).
+- Manual entry: `POST /api/transactions` (optionally subtracts from a wallet). Editing/deleting a transaction now corrects the linked wallet through `wallet_backend.revise_transaction_wallet` / `void_transaction_wallet`.
+- Apply `docs/migrations/2026-12-28_profiles_and_rls.sql` in Supabase (adds `user_profiles`, enables RLS on `user_profiles`, `wallets`, `wallet_ledger`).
+- Guest fallback removed from `lib/api.ts`; login/register/callback now land on `/home`; password reset pages added.
+- Spec, plan and tasks live in `specs/001-mobile-advisor-shell/`; Spec Kit files in `.specify/` and `.opencode/commands/speckit.*`.

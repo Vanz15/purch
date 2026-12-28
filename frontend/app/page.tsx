@@ -7,7 +7,6 @@ import { ArrowRight } from "lucide-react";
 import { Brand } from "@/lib/ui";
 import { PerforatedEdge, ReceiptHeader } from "@/lib/receipt";
 import { createClient } from "@/lib/supabase/client";
-import { isGuest } from "@/lib/guest";
 
 /* ── CountUp component for animated numbers ── */
 function CountUp({ target, prefix = "", suffix = "", duration = 800 }: { target: number; prefix?: string; suffix?: string; duration?: number }) {
@@ -199,9 +198,9 @@ export default function LandingPage() {
   useEffect(() => {
     const supabase = createClient();
     supabase.auth.getSession().then(({ data }) => {
-      if (data.session && !isGuest()) {
+      if (data.session) {
         setIsAuthed(true);
-        router.replace("/chat");
+        router.replace("/home");
       }
     });
 

@@ -358,22 +358,12 @@ export default function ChatPage() {
             </h3>
             <p className="text-[color:var(--purch-taupe)] text-[15px] leading-relaxed mb-6 max-w-md mx-auto">
               Purch keeps every purchase, budget, and tone tied to your account.
-              Sign in with Google or continue as a guest to preview
-              the experience privately on this device.
+              Sign in with Google or email to continue.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3">
-              <a href="/" className={primaryButton}>
+              <a href="/auth/login" className={primaryButton}>
                 Sign in
               </a>
-              <button
-                onClick={() => {
-                  ensureGuest();
-                  setAuthed(true);
-                }}
-                className={outlineButton}
-              >
-                Continue as guest
-              </button>
             </div>
           </div>
         </div>

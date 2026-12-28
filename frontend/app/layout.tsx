@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { ToastProvider } from "@/lib/ui";
 
@@ -8,6 +8,14 @@ export const metadata: Metadata = {
     "Log expenses the way you text — casually. Purch extracts the item, amount, and category, and reacts in the tone you pick.",
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  interactiveWidget: "resizes-content",
+  themeColor: "#ffffff",
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -15,9 +23,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col" style={{ background: '#F5F5F7', padding: '12px' }}>
+      <body className="min-h-full flex flex-col" style={{ background: '#F5F5F7' }}>
         <ToastProvider>
-          <div className="rounded-[20px] md:rounded-[28px] overflow-hidden shadow-lg" style={{ background: 'var(--purch-bg)' }}>
+          <div className="overflow-hidden md:m-3 md:rounded-[28px] md:shadow-lg" style={{ background: 'var(--purch-bg)' }}>
             {children}
           </div>
         </ToastProvider>

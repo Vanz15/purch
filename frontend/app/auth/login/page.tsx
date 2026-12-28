@@ -61,7 +61,7 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/chat");
+      router.push("/home");
     } catch (err) {
       setError("Something went wrong. Please try again.");
     } finally {
@@ -179,6 +179,12 @@ export default function LoginPage() {
                   (e.currentTarget.style.borderColor = "#e8e8e8")
                 }
               />
+            </div>
+
+            <div className="text-right">
+              <Link href="/auth/forgot-password" style={{ fontSize: 12, color: "#7c6edc", fontWeight: 500 }}>
+                Forgot password?
+              </Link>
             </div>
 
             <button

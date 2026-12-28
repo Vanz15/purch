@@ -3,6 +3,8 @@
 Read-only. Mirrors the spending-log view from the old AnalyticsState.
 """
 import logging
+import math
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -10,6 +12,7 @@ from sqlalchemy import text
 
 from app.deps import get_current_user_id
 from app.services import bootstrap as backend
+from app.services import wallet_backend as wallet_service
 from app.services.db_backend import get_engine
 from app.routers.analytics import _cache, _cache_times
 
@@ -128,6 +131,78 @@ async def list_transactions(
     }
 
 
+class TransactionCreate(BaseModel):
+    item: str
+    amount: float
+    category: str
+    wallet_id: int | None = None
+    tx_date: str | None = None
+
+
+@router.post("")
+async def create_transaction(
+    body: TransactionCreate,
+    user_id: str = Depends(get_current_user_id),
+):
+    """Manual purchase entry. Same write path as chat: insert transaction,
+    then subtract from the chosen wallet when one is given."""
+    if not backend.is_postgres():
+        raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
+    item = " ".join((body.item or "").split())
+    category = " ".join((body.category or "").split())
+    if not item or not category:
+        raise HTTPException(status_code=400, detail="Item and category are required.")
+    try:
+        amount = float(body.amount)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Amount must be a number.")
+    if not math.isfinite(amount) or amount <= 0:
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    amount = round(amount, 2)
+    tx_date = None
+    if body.tx_date:
+        try:
+            tx_date = date.fromisoformat(body.tx_date).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=400, detail="tx_date must be YYYY-MM-DD.")
+
+    wallet = None
+    if body.wallet_id is not None:
+        wallet = wallet_service.get_wallet(user_id, body.wallet_id)
+        if wallet is None:
+            raise HTTPException(status_code=404, detail="Account not found.")
+    try:
+        tx_id = backend.insert_transaction(
+            user_id,
+            raw_text=item,
+            item=item,
+            amount=amount,
+            category=category,
+            tx_date=tx_date,
+            wallet=wallet["name"] if wallet else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:  # pragma: no cover - defensive
+        logger.exception(f"transaction create failed: {e}")
+        raise HTTPException(status_code=500, detail="Could not save transaction.")
+
+    wallet_balance = None
+    if wallet is not None:
+        updated_wallet = wallet_service.apply_transaction(
+            user_id, wallet["id"], amount, item, tx_id, "purchase"
+        )
+        if updated_wallet is None:
+            logger.error(f"wallet update failed after transaction {tx_id} was saved")
+            raise HTTPException(
+                status_code=500,
+                detail="Transaction saved but the account balance could not be updated.",
+            )
+        wallet_balance = updated_wallet.get("balance")
+    _invalidate_analytics_cache(user_id)
+    return {"ok": True, "transaction_id": tx_id, "wallet_balance": wallet_balance}
+
+
 class TransactionUpdate(BaseModel):
     item: str | None = None
     amount: float | None = None
@@ -141,11 +216,25 @@ async def update_transaction(
     user_id: str = Depends(get_current_user_id),
 ):
     """Edit a transaction's item / amount / category. Ownership is enforced
-    by the user_id scoping inside pg_update_transaction."""
+    by the user_id scoping inside pg_update_transaction; amount edits also
+    adjust the linked wallet."""
     if not backend.is_postgres():
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
     if body.item is None and body.amount is None and body.category is None:
         raise HTTPException(status_code=400, detail="Nothing to update.")
+    if body.amount is not None and (not math.isfinite(float(body.amount)) or float(body.amount) <= 0):
+        raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    try:
+        with get_engine().connect() as conn:
+            existing = conn.execute(
+                text("SELECT amount FROM transactions WHERE id = :id AND user_id = :uid"),
+                {"id": transaction_id, "uid": user_id},
+            ).first()
+    except Exception as e:  # pragma: no cover - defensive
+        logger.exception(f"transaction lookup failed: {e}")
+        raise HTTPException(status_code=500, detail="Could not update transaction.")
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Transaction not found.")
     try:
         updated = backend.update_transaction(
             transaction_id,
@@ -154,6 +243,10 @@ async def update_transaction(
             amount=body.amount,
             category=body.category,
         )
+        if updated and body.amount is not None:
+            wallet_service.revise_transaction_wallet(
+                user_id, transaction_id, float(existing[0] or 0), float(body.amount)
+            )
         _invalidate_analytics_cache(user_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -174,6 +267,8 @@ async def delete_transaction(
         raise HTTPException(status_code=503, detail="Transaction storage is unavailable right now.")
     try:
         deleted = backend.delete_transaction(transaction_id, user_id=user_id)
+        if deleted:
+            wallet_service.void_transaction_wallet(user_id, transaction_id)
         _invalidate_analytics_cache(user_id)
     except Exception as e:  # pragma: no cover - defensive
         logger.exception(f"transaction delete failed: {e}")

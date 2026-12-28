@@ -1,0 +1,229 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { api } from "@/lib/api";
+import { createClient } from "@/lib/supabase/client";
+import { useAuthGuard } from "@/lib/useAuth";
+import { PageShell } from "@/lib/ui";
+import {
+  Category, CategoryKind, Commitment, CommitmentKind, KINDS, KIND_LABEL, Profile,
+  normalizeProfile, num, peso, planTotal,
+} from "@/lib/profile";
+
+const COMMITMENT_KINDS: CommitmentKind[] = ["debt", "bill", "giving"];
+
+export default function PlanPage() {
+  const router = useRouter();
+  const auth = useAuthGuard();
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");
+  const [newCategory, setNewCategory] = useState("");
+
+  useEffect(() => {
+    if (!auth.ready) return;
+    let alive = true;
+    api.profile.get().then((res) => {
+      if (!alive) return;
+      if (!res.onboarding_complete) { router.replace("/onboarding"); return; }
+      setProfile(normalizeProfile(res.profile));
+    }).catch((e: any) => { if (alive) setError(e?.message || "Could not load your plan."); })
+      .finally(() => { if (alive) setLoading(false); });
+    return () => { alive = false; };
+  }, [auth.ready, router]);
+
+  const plan = useMemo(() => (profile ? planTotal(profile) : 0), [profile]);
+
+  function patch(p: Partial<Profile>) { setProfile((cur) => (cur ? { ...cur, ...p } : cur)); setSaved(""); }
+  function setCategory(i: number, p: Partial<Category>) {
+    setProfile((cur) => cur ? { ...cur, categories: cur.categories.map((c, idx) => (idx === i ? { ...c, ...p } : c)) } : cur);
+    setSaved("");
+  }
+  function setCommitment(i: number, p: Partial<Commitment>) {
+    setProfile((cur) => cur ? { ...cur, commitments: cur.commitments.map((c, idx) => (idx === i ? { ...c, ...p } : c)) } : cur);
+    setSaved("");
+  }
+
+  function addCategory() {
+    const name = newCategory.trim();
+    if (!name || !profile) return;
+    if (profile.categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) return setError("That category already exists.");
+    patch({ categories: [...profile.categories, { name, kind: "want", monthly_limit: 0 }] });
+    setNewCategory("");
+    setError("");
+  }
+
+  async function save() {
+    if (!profile) return;
+    setSaving(true);
+    setError("");
+    setSaved("");
+    try {
+      const cleaned: Profile = {
+        ...profile,
+        display_name: profile.display_name.trim(),
+        commitments: profile.commitments.filter((c) => c.name.trim().length > 0),
+      };
+      await api.profile.save(cleaned, true);
+      setProfile(cleaned);
+      setSaved("Saved. Home now uses these numbers.");
+    } catch (e: any) {
+      setError(String(e?.message || "Could not save. Try again.").replace(/^API \/api\/profile failed: \d+:\s*/, ""));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function signOut() {
+    await createClient().auth.signOut().catch(() => {});
+    window.location.href = "/";
+  }
+
+  if (!auth.ready || loading) {
+    return (
+      <PageShell active="/plan">
+        <div className="m-page pt-24 text-center text-sm text-[color:var(--purch-taupe)]">Loading…</div>
+      </PageShell>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <PageShell active="/plan">
+        <div className="m-page pt-10">
+          <div className="m-card p-5">
+            <p className="m-0 text-[15px] font-semibold">Plan could not load.</p>
+            <p className="mt-2 text-[13px] text-[color:var(--purch-muted-ink)]">{error || "Profile storage is not ready yet."}</p>
+          </div>
+        </div>
+      </PageShell>
+    );
+  }
+
+  const numField = (label: string, value: number, onChange: (n: number) => void) => (
+    <label className="block">
+      <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">{label}</span>
+      <input className="m-input" type="number" inputMode="decimal" min={0} step="any" value={value === 0 ? "" : value} placeholder="0" onChange={(e) => onChange(num(e.target.value))} />
+    </label>
+  );
+
+  return (
+    <PageShell active="/plan">
+      <div className="m-page">
+        <div className="pt-2">
+          <div className="text-[12px] font-medium uppercase tracking-[0.1em] text-[color:var(--purch-taupe)]">Your numbers</div>
+          <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Plan</h1>
+          <p className="mt-2 text-[13px] leading-relaxed text-[color:var(--purch-muted-ink)]">Edit anything here — Home reads from this plan.</p>
+        </div>
+
+        <section className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Income</h2>
+          <div className="m-card flex flex-col gap-3 p-4">
+            <label className="block">
+              <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Name</span>
+              <input className="m-input" value={profile.display_name} maxLength={60} placeholder="Your name" onChange={(e) => patch({ display_name: e.target.value })} />
+            </label>
+            {numField("Monthly take-home (₱)", profile.monthly_income, (n) => patch({ monthly_income: n }))}
+            <div className="grid grid-cols-2 gap-3">
+              {numField("Payday 1 (day)", profile.paydays[0], (n) => patch({ paydays: [Math.min(31, Math.max(1, Math.round(n) || 1)), profile.paydays[1]] }))}
+              {numField("Payday 2 (day)", profile.paydays[1], (n) => patch({ paydays: [profile.paydays[0], Math.min(31, Math.max(1, Math.round(n) || 1))] }))}
+            </div>
+          </div>
+        </section>
+
+        <section className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Safety net &amp; speculation cap</h2>
+          <div className="m-card flex flex-col gap-3 p-4">
+            {numField("Emergency fund today (₱)", profile.ef_current, (n) => patch({ ef_current: n }))}
+            {numField("Emergency fund target (₱)", profile.ef_target, (n) => patch({ ef_target: n }))}
+            {numField("Crypto cap (% of total money)", profile.crypto_cap_pct, (n) => patch({ crypto_cap_pct: n }))}
+          </div>
+        </section>
+
+        <section className="mt-6">
+          <div className="mb-3 flex items-baseline justify-between">
+            <h2 className="m-0 text-[15px] font-semibold">Monthly categories</h2>
+            <span className={plan > profile.monthly_income && profile.monthly_income > 0 ? "text-[12px] font-semibold text-[#c2410c]" : "text-[12px] text-[color:var(--purch-taupe)]"}>
+              {peso(plan)} planned{profile.monthly_income > 0 ? ` / ${peso(profile.monthly_income)} income` : ""}
+            </span>
+          </div>
+          <div className="m-card px-2">
+            {profile.categories.map((c, i) => (
+              <div key={`${c.name}-${i}`} className="flex items-center gap-2 border-b border-black/5 px-2 py-3 last:border-0">
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{c.name}</span>
+                <select className="rounded-lg border border-[#e4e4e8] bg-white px-1.5 py-2 text-[12px]" value={c.kind} onChange={(e) => setCategory(i, { kind: e.target.value as CategoryKind })} aria-label={`${c.name} kind`}>
+                  {KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+                </select>
+                <input className="w-[84px] rounded-lg border border-[#e4e4e8] bg-white px-2 py-2 text-right text-[13px]" type="number" inputMode="decimal" min={0} step="any" value={c.monthly_limit === 0 ? "" : c.monthly_limit} placeholder="0" onChange={(e) => setCategory(i, { monthly_limit: num(e.target.value) })} aria-label={`${c.name} limit`} />
+                <button type="button" className="px-1 text-[16px] leading-none text-[color:var(--purch-taupe)]" aria-label={`Remove ${c.name}`} onClick={() => patch({ categories: profile.categories.filter((_, idx) => idx !== i) })}>×</button>
+              </div>
+            ))}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <input className="m-input" placeholder="New category name" value={newCategory} maxLength={40} onChange={(e) => setNewCategory(e.target.value)} enterKeyHint="done" />
+            <button type="button" className="m-btn m-btn-ghost !w-auto px-4" onClick={addCategory}>Add</button>
+          </div>
+        </section>
+
+        <section id="commitments" className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Commitments</h2>
+          {profile.commitments.length === 0 && <p className="m-0 mb-2 text-[13px] text-[color:var(--purch-taupe)]">None yet. Add dues like SPayLater, rent, or family support.</p>}
+          <div className="flex flex-col gap-3">
+            {profile.commitments.map((c, i) => (
+              <div key={i} className="m-card p-3">
+                <div className="mb-2 flex items-center gap-2">
+                  <input className="m-input flex-1" placeholder="Name" value={c.name} maxLength={40} onChange={(e) => setCommitment(i, { name: e.target.value })} />
+                  <button type="button" className="px-2 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch({ commitments: profile.commitments.filter((_, idx) => idx !== i) })}>Remove</button>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="Amount" value={c.amount === 0 ? "" : c.amount} onChange={(e) => setCommitment(i, { amount: num(e.target.value) })} aria-label="Amount" />
+                  <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="Due day" value={c.due_day} onChange={(e) => setCommitment(i, { due_day: Math.min(31, Math.max(1, Math.round(num(e.target.value)) || 1)) })} aria-label="Due day" />
+                  <select className="m-input" value={c.kind} onChange={(e) => setCommitment(i, { kind: e.target.value as CommitmentKind })} aria-label="Kind">
+                    {COMMITMENT_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
+          <button type="button" className="m-btn m-btn-ghost mt-2" onClick={() => patch({ commitments: [...profile.commitments, { name: "", amount: 0, due_day: 15, kind: "debt", end_date: null }] })}>+ Add commitment</button>
+        </section>
+
+        <section className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Rules</h2>
+          <label className="flex items-start gap-3 rounded-2xl border border-[#e4e4e8] px-4 py-3 text-[13px] leading-relaxed">
+            <input type="checkbox" className="mt-0.5 h-5 w-5 accent-[color:var(--purch-accent)]" checked={profile.rules_accepted} onChange={(e) => patch({ rules_accepted: e.target.checked })} />
+            I follow the plan rules: pay yourself first, no new consumer debt, EF only for emergencies, no borrowing to invest, half of windfalls to goals, 7-day wait over ₱2,000, small capped crypto from surplus only.
+          </label>
+        </section>
+
+        {error && <div className="mt-4 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] text-[#dc2626]">{error}</div>}
+        {saved && <div className="mt-4 rounded-xl bg-[#eaf7ee] px-3 py-2 text-[13px] text-[#166534]">{saved}</div>}
+
+        <button type="button" className="m-btn mt-4" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save plan"}</button>
+
+        <section className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Account</h2>
+          <div className="m-card px-2">
+            <div className="m-row">
+              <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed in as</span>
+              <span className="max-w-[60%] truncate text-[13px] font-medium">{auth.email}</span>
+            </div>
+            <Link href="/wallets" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="flex-1 text-[13px] font-medium">Manage accounts (wallets)</span>
+              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
+            </Link>
+            <button type="button" onClick={signOut} className="m-row w-full bg-transparent text-left text-[13px] font-medium text-[#c2410c]">Sign out</button>
+          </div>
+        </section>
+
+        <p className="mt-5 text-[11px] leading-relaxed text-[color:var(--purch-taupe)]">
+          Purch is a personal budgeting tool, not a licensed financial adviser. Balances and totals come from your saved records.
+        </p>
+      </div>
+    </PageShell>
+  );
+}

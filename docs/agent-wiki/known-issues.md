@@ -28,3 +28,11 @@ Reproduced means a script showed it. The rest comes from reading the code.
 13. Recent chat turns (last 6) are now sent to the model; structured pending states still round-trip per request.
 14. There is no password reset.
 15. `npm run lint` reports 49 errors.
+
+## 2026-12-28 — status after 001
+
+- Fixed: edit/delete transaction now corrects the linked wallet balance (wallet_backend revise/void). Multi-purchase prompt and other items remain as above.
+- RLS migration for `wallets`, `wallet_ledger`, `user_profiles` is written but must be applied in Supabase.
+- Guest UI entry removed; `/api/guest-token` route still exists (unused by frontend). Rate limits still missing.
+- Onboarding does not create wallets; add accounts from Plan → Manage accounts.
+- New pages are client-rendered and need a manual phone pass (auth + Supabase env required).

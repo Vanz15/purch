@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { MessageCircle, Wallet, BarChart3 } from "lucide-react";
+import { MessageCircle, Home, ReceiptText, Target, Plus } from "lucide-react";
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
 // Shared class fragments matching the Purch redesign palette + type scale.
@@ -100,36 +100,34 @@ export function ToneChip({ tone }: { tone: string }) {
 
 import { PanelLeftClose, PanelLeftOpen, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import { guestName, guestDetail, isGuest, clearGuest } from "@/lib/guest";
 
 const NAV = [
+  { href: "/home", label: "Home", icon: Home },
+  { href: "/log", label: "Log", icon: ReceiptText },
   { href: "/chat", label: "Chat", icon: MessageCircle },
-  { href: "/wallets", label: "Wallets", icon: Wallet },
-  { href: "/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/plan", label: "Plan", icon: Target },
 ];
 
-export function MobileNav({ active }: { active?: string }) {
+function DockLink({ item, active }: { item: (typeof NAV)[number]; active?: string }) {
+  const Icon = item.icon;
   return (
-    <nav className="sm:hidden fixed bottom-0 inset-x-0 z-20 flex border-t border-[color:var(--purch-line)] bg-[color:var(--purch-paper)]">
-      {NAV.map((item) => {
-        const isActive = active === item.href;
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={
-              "flex-1 flex flex-col items-center gap-0.5 py-2 text-[0.65rem] font-medium rounded-md mx-1 my-1 transition-colors " +
-              (isActive
-                ? "bg-[#D4E8FF] text-[color:var(--purch-ink)]"
-                : "text-[color:var(--purch-taupe)]")
-            }
-          >
-            <Icon size={18} />
-            {item.label}
-          </Link>
-        );
-      })}
+    <Link href={item.href} className="purch-dock-item" data-active={active === item.href}>
+      <Icon size={20} />
+      <span>{item.label}</span>
+    </Link>
+  );
+}
+
+export function MobileDock({ active }: { active?: string }) {
+  return (
+    <nav className="purch-mobile-dock" aria-label="Main navigation">
+      <DockLink item={NAV[0]} active={active} />
+      <DockLink item={NAV[1]} active={active} />
+      <Link href="/log?add=1" className="purch-dock-plus" aria-label="Log an expense">
+        <Plus size={26} strokeWidth={2.5} />
+      </Link>
+      <DockLink item={NAV[2]} active={active} />
+      <DockLink item={NAV[3]} active={active} />
     </nav>
   );
 }
@@ -146,9 +144,8 @@ export function PageShell({
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const [identity, setIdentity] = useState<{ label: string; isGuest: boolean; email: string; detail: string }>({
+  const [identity, setIdentity] = useState<{ label: string; email: string; detail: string }>({
     label: "",
-    isGuest: false,
     email: "",
     detail: "",
   });
@@ -183,11 +180,7 @@ export function PageShell({
           (u.user_metadata?.name as string | undefined) ||
           u.email ||
           "Account";
-        setIdentity({ label: name, isGuest: false, email: u.email || "", detail: u.email || name });
-      } else if (isGuest()) {
-        setIdentity({ label: guestName(), isGuest: true, email: "", detail: guestDetail() });
-      } else {
-        setIdentity({ label: "Guest", isGuest: true, email: "", detail: "Guest" });
+        setIdentity({ label: name, email: u.email || "", detail: u.email || name });
       }
     });
   }, []);
@@ -195,15 +188,15 @@ export function PageShell({
   function signOut() {
     const supabase = createClient();
     supabase.auth.signOut().finally(() => {
-      clearGuest();
       window.location.href = "/";
     });
   }
 
   return (
     <div className="min-h-screen bg-[color:var(--purch-bg)]">
-      {/* Dark floating pill navbar */}
+      {/* Dark floating pill navbar (desktop / tablet; phones use MobileDock) */}
       <header
+        className="purch-topnav"
         style={{
           position: "fixed", top: 12, left: 0, right: 0, zIndex: 30,
           display: "flex", justifyContent: "center",
@@ -218,7 +211,7 @@ export function PageShell({
           flexShrink: 1,
         }}>
           {/* Logo */}
-          <Link href="/chat" aria-label="Go to Chat" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
+          <Link href="/home" aria-label="Go to Home" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
             <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
               <span style={{ fontSize: 14, fontWeight: 700, color: "#7C6EDC", fontFamily: "'Playfair Display', Georgia, serif" }}>P</span>
             </div>
@@ -280,6 +273,9 @@ export function PageShell({
                   <div style={{ fontSize: 12, fontWeight: 600, color: "#181925" }}>{identity.label}</div>
                   {identity.detail && <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>{identity.detail}</div>}
                 </div>
+                <Link href="/plan" style={{ display: "block", padding: "8px 16px", fontSize: 13, color: "#666" }}>
+                  Plan &amp; settings
+                </Link>
                 <button
                   onClick={signOut}
                   style={{
@@ -295,8 +291,8 @@ export function PageShell({
         </nav>
       </header>
 
-      <main className="pt-16 px-4 pb-6 sm:px-8 sm:pt-16 sm:py-8">{children}</main>
-      {/* MobileNav removed — using floating pill navbar instead */}
+      <main className="purch-main pt-16 px-4 pb-6 sm:px-8 sm:pt-16 sm:py-8">{children}</main>
+      <MobileDock active={active} />
     </div>
   );
 }

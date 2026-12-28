@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
-import { getGuestToken, isGuest } from "@/lib/guest";
+import type { Profile, ProfileResponse } from "@/lib/profile";
 
 // Dynamic API URL — use NEXT_PUBLIC_API_URL in production, derive from origin in dev.
 function resolveApiUrl(): string {
@@ -32,12 +32,6 @@ async function authedFetch(
   } = await supabase.auth.getSession();
   if (session) {
     headers["Authorization"] = `Bearer ${session.access_token}`;
-  } else if (isGuest()) {
-    // 2) Fall back to a guest JWT minted by the backend (same secret).
-    const guestToken = await getGuestToken();
-    if (guestToken) {
-      headers["Authorization"] = `Bearer ${guestToken}`;
-    }
   }
 
   const res = await fetch(`${API_URL}${path}`, { ...init, headers });
@@ -45,7 +39,14 @@ async function authedFetch(
     throw new Error("AUTH_REQUIRED");
   }
   if (!res.ok) {
-    throw new Error(`API ${path} failed: ${res.status}`);
+    let detail = "";
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = `: ${typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)}`;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(`API ${path} failed: ${res.status}${detail}`);
   }
   return res.json();
 }
@@ -205,6 +206,13 @@ export const api = {
       const qs = params.toString();
       return retryFetch<any>(`/api/transactions${qs ? `?${qs}` : ""}`);
     },
+    create: (body: { item: string; amount: number; category: string; wallet_id?: number | null; tx_date?: string }) =>
+      // Not retried: a retried POST could duplicate an expense.
+      authedFetch("/api/transactions", { method: "POST", body: JSON.stringify(body) }) as Promise<{
+        ok: boolean;
+        transaction_id: number;
+        wallet_balance?: number | null;
+      }>,
     update: (id: number, body: { item?: string; amount?: number; category?: string }) =>
       retryFetch(`/api/transactions/${id}`, {
         method: "PUT",
@@ -217,6 +225,14 @@ export const api = {
     get: (year: number, month: number) =>
       retryFetch<AnalyticsResponse>(`/api/analytics?year=${year}&month=${month}`),
     months: () => retryFetch<AnalyticsResponse>(`/api/analytics?year=0&month=0`),
+  },
+  profile: {
+    get: () => retryFetch<ProfileResponse>("/api/profile"),
+    save: (data: Profile, onboarding_complete?: boolean) =>
+      retryFetch<{ ok: boolean; onboarding_complete: boolean }>("/api/profile", {
+        method: "PUT",
+        body: JSON.stringify({ data, ...(onboarding_complete === undefined ? {} : { onboarding_complete }) }),
+      }),
   },
   tone: {
     get: () => retryFetch<ToneResponse>("/api/tone"),

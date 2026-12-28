@@ -570,6 +570,75 @@ def apply_transaction(
     return get_wallet(user_id, wallet_id)
 
 
+def revise_transaction_wallet(user_id: str, transaction_id: int, old_amount: float, new_amount: float) -> None:
+    """Keep a wallet balance correct after a transaction amount changes.
+
+    Purchases sit in the ledger as negative amount_delta, inflows as positive.
+    The new delta keeps the same sign; only the size changes.
+    """
+    old_amt = abs(float(old_amount or 0.0))
+    new_amt = abs(float(new_amount or 0.0))
+    if abs(old_amt - new_amt) < 1e-9:
+        return
+    engine = _engine()
+    if engine is None:
+        return
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, wallet_id, amount_delta FROM wallet_ledger "
+                "WHERE user_id = :uid AND transaction_id = :txid"
+            ),
+            {"uid": user_id, "txid": int(transaction_id)},
+        ).all()
+        for ledger_id, wallet_id, old_delta in rows:
+            old_delta = float(old_delta or 0.0)
+            if old_delta == 0:
+                continue
+            new_delta = -new_amt if old_delta < 0 else new_amt
+            diff = new_delta - old_delta
+            conn.execute(
+                text(
+                    "UPDATE wallets SET balance = balance + :diff, updated_at = :ts "
+                    "WHERE id = :wid AND user_id = :uid"
+                ),
+                {"diff": diff, "ts": now, "wid": int(wallet_id), "uid": user_id},
+            )
+            conn.execute(
+                text("UPDATE wallet_ledger SET amount_delta = :nd WHERE id = :lid AND user_id = :uid"),
+                {"nd": new_delta, "lid": int(ledger_id), "uid": user_id},
+            )
+
+
+def void_transaction_wallet(user_id: str, transaction_id: int) -> None:
+    """Reverse and remove ledger effects of a deleted transaction."""
+    engine = _engine()
+    if engine is None:
+        return
+    now = datetime.utcnow()
+    with engine.begin() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT id, wallet_id, amount_delta FROM wallet_ledger "
+                "WHERE user_id = :uid AND transaction_id = :txid"
+            ),
+            {"uid": user_id, "txid": int(transaction_id)},
+        ).all()
+        for ledger_id, wallet_id, delta in rows:
+            conn.execute(
+                text(
+                    "UPDATE wallets SET balance = balance - :delta, updated_at = :ts "
+                    "WHERE id = :wid AND user_id = :uid"
+                ),
+                {"delta": float(delta or 0.0), "ts": now, "wid": int(wallet_id), "uid": user_id},
+            )
+            conn.execute(
+                text("DELETE FROM wallet_ledger WHERE id = :lid AND user_id = :uid"),
+                {"lid": int(ledger_id), "uid": user_id},
+            )
+
+
 def apply_purchase(
     user_id: str,
     wallet_id: int,

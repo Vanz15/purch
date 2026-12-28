@@ -379,7 +379,9 @@ def pg_get_budget(
 
 
 def pg_get_month_spent(user_id: str, category: str) -> float:
-    start_of_month = date.today().replace(day=1).isoformat()
+    from app.services.time_utils import today_in_timezone
+
+    start_of_month = today_in_timezone("").replace(day=1).isoformat()
     engine = get_engine()
     type_filter = (
         " AND transaction_type NOT IN ('received', 'borrowed')"

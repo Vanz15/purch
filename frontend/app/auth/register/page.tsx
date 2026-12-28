@@ -91,7 +91,7 @@ export default function RegisterPage() {
           referral: referral || null,
         });
 
-        router.push("/chat");
+        router.push("/home");
       }
     } catch (err) {
       setError("Something went wrong. Please try again.");
