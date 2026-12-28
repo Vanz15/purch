@@ -287,12 +287,20 @@ def query_transactions_node(state: AgentState) -> AgentState:
 
 
 def fallback_reply_node(state: AgentState) -> AgentState:
-    """Handles greetings/chat — anything with no financial action."""
+    """Advisor answers: advice questions ("should I buy X?"), greetings and
+    general chat. Uses the user's live money snapshot + conversation history."""
     state["mood"] = "curious"
     tone = get_user_tone(state["user_id"])
+    context = ""
+    try:
+        from app.services.advisor_context import build_user_snapshot
+
+        context = build_user_snapshot(state["user_id"])
+    except Exception:
+        context = ""
     try:
         state["response"] = generate_fallback_reply(
-            state["message"], tone, state.get("history")
+            state["message"], tone, state.get("history"), context=context
         )
     except Exception:
         state["response"] = (

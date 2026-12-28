@@ -1,0 +1,233 @@
+"""Compact snapshot of a user's money for advisor replies.
+
+Collects profile (take-home, emergency fund, planned category limits, bills),
+wallet balances, this month's category budgets + spending, and recent
+transactions into a short plain-text block the LLM can quote from. Every
+section is best-effort: a missing/failed source is skipped, never raised, so
+the advisor can still answer with whatever data is available.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import date
+
+logger = logging.getLogger("purch.advisor")
+
+MAX_SNAPSHOT_CHARS = 2600
+
+
+def _peso(value: object) -> str:
+    try:
+        return f"₱{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return "₱0.00"
+
+
+def _load_profile(user_id: str) -> dict:
+    try:
+        from sqlalchemy import text
+
+        from app.services.db_backend import get_engine
+
+        with get_engine().connect() as conn:
+            row = conn.execute(
+                text("SELECT data FROM user_profiles WHERE user_id = :uid"),
+                {"uid": user_id},
+            ).first()
+        if not row or row[0] is None:
+            return {}
+        data = row[0]
+        if isinstance(data, str):
+            data = json.loads(data)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _profile_lines(profile: dict) -> list[str]:
+    if not profile:
+        return []
+    out: list[str] = []
+    try:
+        bits: list[str] = []
+        name = str(profile.get("display_name") or "").strip()
+        if name:
+            bits.append(f"name {name}")
+        income = float(profile.get("monthly_income") or 0)
+        if income > 0:
+            bits.append(f"monthly take-home {_peso(income)}")
+        paydays = profile.get("paydays") or []
+        if paydays:
+            bits.append("paydays " + ", ".join(str(p) for p in paydays))
+        if bits:
+            out.append("PROFILE: " + "; ".join(bits) + ".")
+
+        ef_cur = float(profile.get("ef_current") or 0)
+        ef_tgt = float(profile.get("ef_target") or 0)
+        if ef_cur > 0 or ef_tgt > 0:
+            line = f"EMERGENCY FUND: {_peso(ef_cur)} saved"
+            if ef_tgt > 0:
+                line += f" of {_peso(ef_tgt)} target"
+            out.append(line + ".")
+
+        planned: list[str] = []
+        for c in profile.get("categories") or []:
+            if not isinstance(c, dict):
+                continue
+            try:
+                limit = float(c.get("monthly_limit") or 0)
+            except (TypeError, ValueError):
+                limit = 0
+            cname = str(c.get("name") or "").strip()
+            if cname and limit > 0:
+                planned.append(f"{cname} ({c.get('kind') or 'need'}) {_peso(limit)}")
+        if planned:
+            out.append("PLANNED CATEGORY LIMITS (per month): " + "; ".join(planned) + ".")
+
+        bills: list[str] = []
+        for cm in profile.get("commitments") or []:
+            if not isinstance(cm, dict):
+                continue
+            try:
+                amt = float(cm.get("amount") or 0)
+            except (TypeError, ValueError):
+                amt = 0
+            cname = str(cm.get("name") or "bill").strip()
+            due = cm.get("due_day")
+            if amt > 0:
+                bills.append(f"{cname} {_peso(amt)}" + (f" due day {due}" if due else ""))
+        if bills:
+            out.append("RECURRING BILLS/DUES: " + "; ".join(bills) + ".")
+
+        checkins = profile.get("checkins") or []
+        if isinstance(checkins, list) and checkins:
+            out.append(f"CHECK-INS LOGGED: {len(checkins)} day(s).")
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.exception(f"advisor profile snapshot failed: {exc}")
+    return out
+
+
+def _wallet_lines(user_id: str) -> list[str]:
+    try:
+        from app.services import wallet_backend
+
+        if not wallet_backend.available():
+            return []
+        wallets = wallet_backend.list_wallets(user_id)
+        if not wallets:
+            return ["WALLETS: none set up yet."]
+        parts: list[str] = []
+        for w in wallets:
+            try:
+                parts.append(f"{w['name']} ({w['wallet_type']}) {_peso(w['balance'])}")
+            except Exception:
+                continue
+        totals = wallet_backend.summary(wallets)
+        return [
+            "WALLETS: " + "; ".join(parts) + ".",
+            "WALLET TOTALS: assets {a}, debts {d}, net {n}.".format(
+                a=_peso(totals.get("assets")), d=_peso(totals.get("liabilities")), n=_peso(totals.get("net"))
+            ),
+        ]
+    except Exception as exc:  # pragma: no cover
+        logger.exception(f"advisor wallet snapshot failed: {exc}")
+        return []
+
+
+def _budget_lines(user_id: str) -> list[str]:
+    try:
+        from db.models import get_budget, get_month_spent, get_user_categories
+
+        try:
+            names = list(get_user_categories(user_id) or [])
+        except Exception:
+            names = []
+        if not names:
+            try:
+                names = [
+                    str(c.get("name"))
+                    for c in (_load_profile(user_id).get("categories") or [])
+                    if isinstance(c, dict) and c.get("name")
+                ]
+            except Exception:
+                names = []
+        parts: list[str] = []
+        seen: set[str] = set()
+        for name in names[:14]:
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            try:
+                limit = get_budget(user_id, name)
+                if not limit:
+                    continue
+                spent = float(get_month_spent(user_id, name) or 0)
+                remaining = float(limit) - spent
+                tail = (
+                    f"{_peso(remaining)} left"
+                    if remaining >= 0
+                    else f"OVER by {_peso(-remaining)}"
+                )
+                parts.append(f"{name} {_peso(spent)} of {_peso(limit)} ({tail})")
+            except Exception:
+                continue
+        if parts:
+            return ["CATEGORY BUDGETS (this month, spent of limit): " + "; ".join(parts) + "."]
+    except Exception as exc:  # pragma: no cover
+        logger.exception(f"advisor budget snapshot failed: {exc}")
+    return []
+
+
+def _spending_lines(user_id: str) -> list[str]:
+    try:
+        from db.models import get_recent_transactions, query_transactions
+
+        out: list[str] = []
+        start = date.today().replace(day=1).isoformat()
+        try:
+            rows = query_transactions(user_id, start_date=start) or []
+        except Exception:
+            rows = []
+        total = sum(float(r.get("amount") or 0) for r in rows)
+        if rows:
+            out.append(
+                f"SPENT THIS MONTH SO FAR: {_peso(total)} across {len(rows)} transaction(s)."
+            )
+        else:
+            out.append("SPENT THIS MONTH SO FAR: nothing logged yet.")
+
+        try:
+            recent = get_recent_transactions(user_id, 8) or []
+        except Exception:
+            recent = rows[:8]
+        parts: list[str] = []
+        for r in recent[:8]:
+            ts = str(r.get("tx_timestamp") or "")[:10]
+            parts.append(
+                f"{ts} {r.get('item', 'item')} {_peso(r.get('amount'))} ({r.get('category', 'Other')})"
+            )
+        if parts:
+            out.append("RECENT TRANSACTIONS (newest first): " + "; ".join(parts) + ".")
+        return out
+    except Exception as exc:  # pragma: no cover
+        logger.exception(f"advisor spending snapshot failed: {exc}")
+        return []
+
+
+def build_user_snapshot(user_id: str) -> str:
+    """Plain-text money snapshot for advisor prompts (never raises)."""
+    try:
+        lines: list[str] = []
+        lines.extend(_profile_lines(_load_profile(user_id)))
+        lines.extend(_wallet_lines(user_id))
+        lines.extend(_budget_lines(user_id))
+        lines.extend(_spending_lines(user_id))
+        text = "\n".join(lines).strip()
+        if len(text) > MAX_SNAPSHOT_CHARS:
+            text = text[: MAX_SNAPSHOT_CHARS - 1].rstrip() + "…"
+        return text
+    except Exception as exc:  # pragma: no cover
+        logger.exception(f"advisor snapshot failed: {exc}")
+        return ""

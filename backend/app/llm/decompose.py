@@ -13,6 +13,7 @@ ACTION_TYPES = [
     "zero_budget",
     "delete_budget",
     "edit_transaction",
+    "advice",            # should I buy / can I afford / money advice
     "chat",              # greeting / small talk / no financial action
 ]
 
@@ -107,7 +108,15 @@ ACTION TYPES:
 - edit_transaction: correcting or removing a PAST logged transaction
   ("actually that was 30 not 3", "delete that coffee purchase").
 
-- chat: greetings, small talk, or anything with no financial action.
+- advice: asking for an opinion, recommendation, or money advice, or whether to
+  buy / afford something — even when it names an item and a price. Examples:
+  "should I buy an iPhone for 50k?", "can I afford a 2k concert ticket?",
+  "is this milk tea worth it?", "how do I save more each month?", "what do you
+  think of this purchase?". These are NEVER log_transaction — the user has not
+  bought anything yet, they are asking what to do. Advice may mention past
+  spending, budgets, income, or goals; classify it as advice, not query.
+
+- chat: greetings, thanks, or small talk with no financial or advice ask.
 
 RULES:
 0. Understand casual, messy, or mixed-language messages (English, Taglish,
@@ -129,10 +138,15 @@ RULES:
 5. A single message describing one transaction and one instruction
    ("log coffee 100 then delete my family budget") is TWO actions, split
    at the natural boundary — do not merge them into one raw_segment.
-6. If you are unsure whether something is a financial action at all,
-   prefer log_transaction over chat when a number and something concrete
-   is mentioned — the log_transaction extractor has its own fallback if
-   it turns out not to be a real transaction.
+6. If the user asks a question about whether they should buy/afford
+   something, whether it is worth it, or asks for a recommendation or plan
+   ("should I...", "can I afford...", "is it worth...", "what do you think",
+   "how do I..."), classify it as `advice` — never log_transaction even when
+   a price or item is mentioned. Use log_transaction only when the user says
+   they bought, paid, received, gave, lent, or borrowed something (an action
+   that already happened). When truly unsure between log_transaction and
+   chat, prefer log_transaction if a past money movement with a concrete
+   number is stated; otherwise chat.
 
 EXAMPLES:
 
@@ -169,6 +183,15 @@ EXAMPLES:
 
 "how much did I spend on food this week"
 -> [{"action_type": "query_transactions", "raw_segment": "how much did I spend on food this week"}]
+
+"should I buy an iPhone for 50k?"
+-> [{"action_type": "advice", "raw_segment": "should I buy an iPhone for 50k?"}]
+
+"can I afford a 2k concert ticket this weekend?"
+-> [{"action_type": "advice", "raw_segment": "can I afford a 2k concert ticket this weekend?"}]
+
+"how do I save more each month?"
+-> [{"action_type": "advice", "raw_segment": "how do I save more each month?"}]
 
 "hey how's it going"
 -> [{"action_type": "chat", "raw_segment": "hey how's it going"}]

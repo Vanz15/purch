@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Send, Trash2 } from "lucide-react";
+import { Menu, Send, Trash2, X } from "lucide-react";
 import { api, ChatResponse, ChatUsage, WalletRow, invalidateClientCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
@@ -9,10 +9,19 @@ import { PageSkeleton } from "@/components/PageSkeleton";
 import { Textarea } from "@/components/hairline/textarea";
 import { MessageEdit } from "@/components/hairline/message-edit";
 import { UsageMeter } from "@/components/hairline/usage-meter";
+import { ChatHistory } from "@/components/hairline/chat-history";
 import { PouchMascot, isMascotMood, type MascotMood } from "@/components/PouchMascot";
+import { autoCheckInToday } from "@/lib/checkin";
 
-const CHAT_KEY = "purch:chat:v3";
-const HISTORY_LIMIT = 6;
+// Chat memory lives in localStorage per signed-in user so the advisor keeps
+// context across reloads and tabs. Multiple chats are kept; each chat stores
+// its turns + title/pin, and the sidebar lists them by day.
+const CHATS_PREFIX = "purch:chats:v1:";
+const OLD_CHAT_PREFIX = "purch:chat:v4:";
+const HISTORY_LIMIT = 16; // messages (user + assistant) sent for context
+const MAX_HISTORY_CHARS = 700; // trim long replies so context stays cheap
+const MAX_TURNS_PER_CHAT = 60;
+const MAX_STORED_CHATS = 40;
 const CHIPS = [
   "Coffee 150 gcash",
   "How much did I spend this week?",
@@ -31,33 +40,82 @@ type Answer = {
 };
 type Version = { text: string; time: string; answer: Answer | null };
 type Turn = { id: string; versions: Version[]; active: number };
+type Chat = { id: string; title: string; pinned?: boolean; updatedAt: number; generating?: boolean; turns: Turn[] };
 type HistoryItem = { role: "user" | "assistant"; content: string };
 
-function saveChat(turns: Turn[]) {
+function normalizeTurns(input: unknown): Turn[] {
+  if (!Array.isArray(input)) return [];
+  return input
+    .filter((t: any) => t && typeof t.id === "string" && Array.isArray(t.versions) && t.versions.length > 0)
+    .map((t: any) => ({
+      ...t,
+      active: Math.min(Math.max(0, Number(t.active) || 0), t.versions.length - 1),
+    }));
+}
+
+function newDraft(): Chat {
+  return { id: newId(), title: "", updatedAt: Date.now(), generating: true, turns: [] };
+}
+
+/** Short automatic chat title from the first message (4–6 words). */
+function autoTitle(text: string): string {
+  const clean = (text || "").replace(/\s+/g, " ").trim().replace(/[?!.]+$/, "");
+  if (!clean) return "New chat";
+  const words = clean.split(" ");
+  let out = words.slice(0, 6).join(" ");
+  if (out.length > 42) out = out.slice(0, 42).replace(/\s+\S*$/, "");
+  if (out.length < clean.length) out += "…";
+  return out.charAt(0).toUpperCase() + out.slice(1);
+}
+
+function saveChatStore(userId: string, chats: Chat[], activeId: string) {
+  if (typeof window === "undefined") return;
   try {
-    if (turns.length === 0) sessionStorage.removeItem(CHAT_KEY);
-    else sessionStorage.setItem(CHAT_KEY, JSON.stringify({ turns }));
+    const keep = chats
+      .filter((c) => c.turns.length > 0)
+      .slice(-MAX_STORED_CHATS)
+      .map((c) => ({ ...c, turns: c.turns.slice(-MAX_TURNS_PER_CHAT) }));
+    localStorage.setItem(`${CHATS_PREFIX}${userId || "anon"}`, JSON.stringify({ activeId, chats: keep }));
   } catch {
     /* quota / private mode */
   }
 }
 
-function loadTurns(): Turn[] {
-  if (typeof window === "undefined") return [];
+function loadChatStore(userId: string): { chats: Chat[]; activeId: string } {
+  if (typeof window === "undefined") return { chats: [], activeId: "" };
   try {
-    const raw = sessionStorage.getItem(CHAT_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { turns?: Turn[] };
-    if (!Array.isArray(parsed?.turns)) return [];
-    return parsed.turns
-      .filter((t) => t && typeof t.id === "string" && Array.isArray(t.versions) && t.versions.length > 0)
-      .map((t) => ({
-        ...t,
-        active: Math.min(Math.max(0, Number(t.active) || 0), t.versions.length - 1),
-      }));
+    const raw = localStorage.getItem(`${CHATS_PREFIX}${userId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { chats?: any[]; activeId?: string };
+      const chats: Chat[] = (Array.isArray(parsed.chats) ? parsed.chats : [])
+        .filter((c: any) => c && typeof c.id === "string" && Array.isArray(c.turns))
+        .map((c: any) => ({
+          id: String(c.id),
+          title: typeof c.title === "string" ? c.title : "",
+          pinned: !!c.pinned,
+          updatedAt: Number(c.updatedAt) || Date.now(),
+          generating: !!c.generating,
+          turns: normalizeTurns(c.turns),
+        }));
+      const activeId = chats.some((c) => c.id === parsed.activeId) ? String(parsed.activeId) : chats[0]?.id || "";
+      return { chats, activeId };
+    }
+    // Migrate the earlier single-thread storage once.
+    const oldRaw = localStorage.getItem(`${OLD_CHAT_PREFIX}${userId}`);
+    if (oldRaw) {
+      const parsed = JSON.parse(oldRaw) as { turns?: Turn[] };
+      const turns = normalizeTurns(parsed?.turns || []);
+      if (turns.length > 0) {
+        const first = turns[0]?.versions?.[turns[0].active ?? 0]?.text || "";
+        const chat: Chat = { id: newId(), title: autoTitle(first), updatedAt: Date.now(), turns };
+        localStorage.removeItem(`${OLD_CHAT_PREFIX}${userId}`);
+        return { chats: [chat], activeId: chat.id };
+      }
+    }
   } catch {
-    return [];
+    /* ignore corrupt storage */
   }
+  return { chats: [], activeId: "" };
 }
 
 function newId() {
@@ -108,7 +166,9 @@ function balanceLabel(w: WalletRow) {
 
 export default function ChatPage() {
   const auth = useAuthGuard();
-  const [turns, setTurns] = useState<Turn[]>([]);
+  const [chats, setChats] = useState<Chat[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -121,12 +181,39 @@ export default function ChatPage() {
   const busyRef = useRef(false);
   const charged = useRef(false);
   const firstScroll = useRef(true);
+  const restored = useRef(false);
 
-  // Restore this tab's thread after mount (avoids SSR/hydration mismatch).
+  const activeChat = chats.find((c) => c.id === activeId) ?? null;
+  const turns = activeChat?.turns ?? [];
+
+  // Restore this user's saved chats once auth is known (localStorage).
   useEffect(() => {
-    setTurns(loadTurns());
+    if (!auth.ready || restored.current) return;
+    restored.current = true;
+    const store = loadChatStore(auth.userId);
+    let list = store.chats;
+    let active = store.activeId;
+    if (!list.some((c) => c.id === active)) {
+      const fresh = newDraft();
+      list = [fresh, ...list];
+      active = fresh.id;
+    }
+    setChats(list);
+    setActiveId(active);
     setLoaded(true);
-  }, []);
+  }, [auth.ready, auth.userId]);
+
+  // Keep a valid active chat: pick the newest remaining one, or a fresh draft.
+  useEffect(() => {
+    if (!loaded) return;
+    if (chats.some((c) => c.id === activeId)) return;
+    if (chats.length > 0) setActiveId(chats[0].id);
+    else {
+      const fresh = newDraft();
+      setChats([fresh]);
+      setActiveId(fresh.id);
+    }
+  }, [chats, activeId, loaded]);
 
   // One-time per session: display name, wallet gate, usage meter.
   useEffect(() => {
@@ -148,8 +235,8 @@ export default function ChatPage() {
 
   useEffect(() => {
     if (!auth.ready || !loaded) return;
-    saveChat(turns);
-  }, [turns, auth.ready, loaded]);
+    saveChatStore(auth.userId, chats, activeId);
+  }, [chats, activeId, auth.ready, auth.userId, loaded]);
 
   // Pin the thread to the newest message.
   useEffect(() => {
@@ -202,14 +289,63 @@ export default function ChatPage() {
 
   function clearChat() {
     if (busyRef.current) return;
-    setTurns([]);
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === activeId ? { ...c, title: "", generating: true, updatedAt: Date.now(), turns: [] } : c
+      )
+    );
     setDraft("");
     setError("");
-    setUsage(null);
+    firstScroll.current = true;
     api.chat.usage().then((u) => {
       if (u && typeof u.used_5h === "number") setUsage(u);
     }).catch(() => {});
-    try { sessionStorage.removeItem(CHAT_KEY); } catch { /* ignore */ }
+  }
+
+  function newChat() {
+    if (busyRef.current) return;
+    const current = chats.find((c) => c.id === activeId);
+    if (!current || current.turns.length > 0) {
+      const fresh = newDraft();
+      setChats((prev) => [fresh, ...prev]);
+      setActiveId(fresh.id);
+    }
+    setDraft("");
+    setError("");
+    firstScroll.current = true;
+    setSidebarOpen(false);
+  }
+
+  function selectChat(id: string) {
+    if (busyRef.current) {
+      setSidebarOpen(false);
+      return;
+    }
+    if (id !== activeId) {
+      setActiveId(id);
+      setDraft("");
+      setError("");
+      firstScroll.current = true;
+    }
+    setSidebarOpen(false);
+  }
+
+  function renameChat(id: string, title: string) {
+    const next = title.trim().slice(0, 60);
+    if (!next) return;
+    setChats((prev) => prev.map((c) => (c.id === id ? { ...c, title: next, generating: false } : c)));
+  }
+
+  function pinChat(id: string, pinned: boolean) {
+    setChats((prev) => prev.map((c) => (c.id === id ? { ...c, pinned } : c)));
+  }
+
+  function deleteChat(id: string) {
+    setChats((prev) => prev.filter((c) => c.id !== id));
+    if (id === activeId) {
+      setActiveId("");
+      firstScroll.current = true;
+    }
   }
 
   function buildHistory(list: Turn[]): HistoryItem[] {
@@ -217,8 +353,8 @@ export default function ChatPage() {
     for (const t of list) {
       const v = t.versions[t.active];
       if (!v) continue;
-      out.push({ role: "user", content: v.text });
-      if (v.answer?.text) out.push({ role: "assistant", content: v.answer.text });
+      out.push({ role: "user", content: v.text.slice(0, MAX_HISTORY_CHARS) });
+      if (v.answer?.text) out.push({ role: "assistant", content: v.answer.text.slice(0, MAX_HISTORY_CHARS) });
     }
     return out.slice(-HISTORY_LIMIT);
   }
@@ -226,12 +362,30 @@ export default function ChatPage() {
   function putAnswer(turnId: string, versionIndex: number, res: ChatResponse) {
     if (res.usage) setUsage(res.usage);
     const answer = answerFrom(res);
-    setTurns((prev) =>
-      prev.map((t) =>
-        t.id !== turnId
-          ? t
-          : { ...t, versions: t.versions.map((v, i) => (i === versionIndex ? { ...v, answer } : v)) }
-      )
+    // Logging a transaction today keeps the streak alive automatically.
+    if (/^(Logged\b|Logged \()|^Logged:/m.test(answer.text.trim())) {
+      void autoCheckInToday();
+    }
+    setChats((prev) =>
+      prev.map((c) => {
+        if (!c.turns.some((t) => t.id === turnId)) return c;
+        const nextTurns = c.turns.map((t) =>
+          t.id !== turnId
+            ? t
+            : { ...t, versions: t.versions.map((v, i) => (i === versionIndex ? { ...v, answer } : v)) }
+        );
+        let title = c.title;
+        let generating = c.generating;
+        if (answer.text) {
+          if (!title) {
+            const firstTurn = c.turns[0];
+            const firstText = firstTurn?.versions[firstTurn.active]?.text || "";
+            title = autoTitle(firstText);
+          }
+          generating = false;
+        }
+        return { ...c, title, generating, updatedAt: Date.now(), turns: nextTurns };
+      })
     );
   }
 
@@ -266,12 +420,17 @@ export default function ChatPage() {
     const text = (value ?? draft).trim();
     if (!text || busyRef.current || awaitingWallet || overLimit) return;
     const id = newId();
+    const chatId = activeId;
     const history = buildHistory(turns);
     const turn: Turn = { id, versions: [{ text, time: timeNow(), answer: null }], active: 0 };
     setDraft("");
     setError("");
     begin();
-    setTurns((prev) => [...prev, turn]);
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId ? { ...c, updatedAt: Date.now(), turns: [...c.turns, turn] } : c
+      )
+    );
     try {
       await ask({ turnId: id, versionIndex: 0, text, history });
     } finally {
@@ -297,7 +456,14 @@ export default function ChatPage() {
     };
     setError("");
     begin();
-    setTurns([...turns.slice(0, idx), updated]);
+    const chatId = activeId;
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === chatId
+          ? { ...c, updatedAt: Date.now(), turns: [...c.turns.slice(0, idx), updated] }
+          : c
+      )
+    );
     try {
       await ask({ turnId, versionIndex, text, history });
     } finally {
@@ -307,11 +473,17 @@ export default function ChatPage() {
 
   function stepVersion(turnId: string, index: number) {
     if (busyRef.current) return;
-    setTurns((prev) =>
-      prev.map((t) => {
-        if (t.id !== turnId) return t;
-        const active = Math.max(0, Math.min(t.versions.length - 1, index));
-        return active === t.active ? t : { ...t, active };
+    setChats((prev) =>
+      prev.map((c) => {
+        if (!c.turns.some((t) => t.id === turnId)) return c;
+        return {
+          ...c,
+          turns: c.turns.map((t) => {
+            if (t.id !== turnId) return t;
+            const active = Math.max(0, Math.min(t.versions.length - 1, index));
+            return active === t.active ? t : { ...t, active };
+          }),
+        };
       })
     );
   }
@@ -359,12 +531,29 @@ export default function ChatPage() {
     : overLimit
       ? "Ask limit reached — try again when it resets…"
       : "Ask about your money, or log an expense…";
+  const historyItems = chats.map((c) => ({
+    id: c.id,
+    title: c.title || undefined,
+    updatedAt: c.updatedAt,
+    pinned: !!c.pinned,
+    generating: c.turns.length === 0 || !!c.generating,
+  }));
 
   return (
     <PageShell active="/chat">
       <div className="m-page">
         <header className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen((o) => !o)}
+              aria-label={sidebarOpen ? "Close chat history" : "Open chat history"}
+              aria-expanded={sidebarOpen}
+              aria-controls="chat-history-panel"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e8e8ee] bg-white text-[#2a2a35]"
+            >
+              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
+            </button>
             {turns.length > 0 && (
               <PouchMascot mood={liveMood} size={34} className="-my-2 shrink-0" label={`Purch assistant, ${liveMood}`} />
             )}
@@ -387,8 +576,37 @@ export default function ChatPage() {
         {/* One container: thread + wallet picker + composer */}
         <section
           aria-label="Chat with Purch"
-          className="mt-3 flex h-[calc(100dvh-204px-env(safe-area-inset-top)-env(safe-area-inset-bottom))] min-h-[420px] flex-col overflow-hidden rounded-[26px] border border-[#e8e8ee] bg-[#f6f6f8] sm:h-[calc(100dvh-248px)]"
+          className="chat-shell relative mt-3 flex min-h-[420px] flex-col overflow-hidden rounded-[26px] border border-[#e8e8ee] bg-[#f6f6f8]"
         >
+          {sidebarOpen && (
+            <>
+              <div
+                className="absolute inset-0 z-20 bg-[#181925]/25"
+                onClick={() => setSidebarOpen(false)}
+                aria-hidden="true"
+              />
+              <aside
+                id="chat-history-panel"
+                aria-label="Chat history"
+                className="absolute inset-y-0 left-0 z-30 flex w-[min(88%,330px)] flex-col border-r border-[#e8e8ee] bg-white shadow-[8px_0_28px_rgba(24,25,37,0.12)]"
+              >
+                <div className="flex items-center justify-between px-4 pb-1 pt-4">
+                  <span className="text-[12px] font-semibold uppercase tracking-[0.1em] text-[#7a7a87]">Chats</span>
+                </div>
+                <div className="chat-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+                  <ChatHistory
+                    chats={historyItems}
+                    activeId={activeId}
+                    onSelect={selectChat}
+                    onNew={newChat}
+                    onRename={renameChat}
+                    onPin={pinChat}
+                    onDelete={deleteChat}
+                  />
+                </div>
+              </aside>
+            </>
+          )}
           <div
             ref={scrollRef}
             className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4"

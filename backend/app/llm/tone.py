@@ -134,37 +134,47 @@ def generate_comment(
     return response.choices[0].message.content.strip()
 
 
-def generate_fallback_reply(message: str, tone: str, history: list[dict] | None = None) -> str:
-    """Terse caveman-style reply for greetings, small talk, or requests Purch
-    can't act on — says what Purch can do in a line or two."""
+def generate_fallback_reply(
+    message: str, tone: str, history: list[dict] | None = None, context: str = ""
+) -> str:
+    """Purch as a money advisor: answers advice questions ("should I buy X?"),
+    greetings, and chat using the user's live money snapshot + chat history.
+    Terse caveman style; pros/cons when they fit; asks one follow-up if needed."""
     from llm.context import user_content
 
     client = get_client()
+    snapshot = (context or "").strip() or "(no account data available yet)"
+    system = (
+        "You are Purch, a terse caveman-style personal finance ADVISOR and budget-tracker assistant.\n"
+        f"{CAVEMAN_STYLE}\n"
+        "You can: log buys and income; track borrowed/lent money; set budgets; check or move wallet "
+        "money; answer spending, budget and wallet questions; and give practical money advice "
+        "(including whether to buy something, afford it, or wait).\n\n"
+        "HOW TO ANSWER:\n"
+        "- Treat the USER SNAPSHOT as live ground truth. Quote only numbers that appear there. "
+        "Never invent balances, income, limits, or trends. If a number is missing, say you don't have it.\n"
+        "- Use the recent conversation for context and facts the user already told you (goals, wants, "
+        "wallet names, habits). Stay consistent with what they said earlier.\n"
+        "- Advice / 'should I buy X?' / 'can I afford X?' / 'is this worth it?': check it against money "
+        "left this month, the category budget, wallet balances, bills/dues, emergency fund, and income. "
+        "Give brief Pros and Cons when they fit (each on its own short line, at most 3 each; skip if not "
+        "useful). Then give a clear verdict: Buy it, Wait, or Skip it, and why in one line. "
+        "If the price or whether it is a need or a want changes the answer, or the data is not enough, "
+        "ask ONE short follow-up question. Suggest a cheaper option, a cap, or waiting when money is tight.\n"
+        "- Be truthful and direct. Do not flatter, sugarcoat, or shame. No made-up figures.\n"
+        "- Investing, tax, or legal specifics: say you can't give licensed advice and suggest a professional.\n"
+        "- Greetings or small talk: reply in one short friendly line and remind what you can do.\n"
+        "- Never mention being an AI. No emoji. No markdown headings or bold markers; plain lines are fine. "
+        "Keep the whole reply under about 90 words unless pros and cons need a little more.\n\n"
+        f"USER SNAPSHOT:\n{snapshot}"
+    )
     response = client.chat.completions.create(
         model=CONVERSATION_MODEL,
         messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are Purch, a terse caveman money assistant in a budget tracker. "
-                    f"{CAVEMAN_STYLE} Max 2 short sentences. Under 35 words.\n"
-                    "What Purch does: log buys and income (\u201ccoffee 150 gcash\u201d, "
-                    "\u201cfries 100 php\u201d); track borrowed/lent money; set budgets "
-                    "(\u201cset food budget to 3000\u201d); answer spending, budget and wallet "
-                    "questions; manage wallets: create, rename, set balance, empty, "
-                    "add or take money, transfer between wallets (\u201ctransfer 500 from "
-                    "Gcash to BDO\u201d).\n"
-                    "What Purch can't do: investing, subscriptions, sending money to "
-                    "other people's bank accounts. Say no in one short line. Name the "
-                    "closest thing Purch can do.\n"
-                    "Greeting: greet short, add one line what Purch does. Unclear or "
-                    "unsupported: say no short, give ONE concrete example. Never "
-                    "invent numbers or pretend an action happened."
-                ),
-            },
+            {"role": "system", "content": system},
             {"role": "user", "content": user_content(message, history)},
         ],
-        max_tokens=110,
+        max_tokens=280,
     )
     return response.choices[0].message.content.strip()
 

@@ -9,7 +9,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Chat-first personal finance tracker and AI money advisor.",
     start_url: "/",
     display: "standalone",
-    background_color: "#faf6f1",
+    background_color: "#ffffff",
     theme_color: "#7c6edc",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },

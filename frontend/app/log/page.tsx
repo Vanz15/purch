@@ -7,6 +7,7 @@ import { api, TransactionRow, WalletRow } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
+import { autoCheckInToday, localISODate } from "@/lib/checkin";
 import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizeProfile, num, peso } from "@/lib/profile";
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
@@ -42,9 +43,16 @@ export default function LogPage() {
 
   const refresh = useCallback(async () => {
     const [t, w] = await Promise.all([api.transactions.list({ limit: 200 }), api.wallets.list(false)]);
-    setTxs(t.transactions || []);
+    const list = t.transactions || [];
+    setTxs(list);
     setWallets(w.wallets || []);
     setUpdatedAt(new Date());
+    // Logging a transaction for today keeps the daily streak alive automatically.
+    const today = localISODate(new Date());
+    if (list.some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === today)) {
+      void autoCheckInToday();
+    }
+    return list;
   }, []);
 
   const load = useCallback(async () => {

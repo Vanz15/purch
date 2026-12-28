@@ -4,11 +4,13 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { getNetActivity, subscribeNet } from "@/lib/api";
 import { PouchMascot } from "@/components/PouchMascot";
 
-// Fast loads never see this overlay; it only appears when the API has been
-// waiting a few seconds (e.g. Render's free server waking from sleep).
+// Only appears while we are waiting for the Render instance (first load, or
+// after a long idle gap that lets the free server sleep). Regular API waits —
+// chat answers, page switches, dashboard refreshes — never trigger it, because
+// by then the server has already answered once during this page load.
 const SHOW_AFTER_MS = 4200;
 const HIDE_FADE_MS = 400;
-const EMPTY_NET = { active: 0, since: null as number | null };
+const EMPTY_NET = { active: 0, since: null as number | null, awake: false };
 const STEPS = ["Connecting", "Waking the server", "Loading your data"];
 
 function copyFor(elapsedMs: number) {
@@ -33,34 +35,32 @@ function copyFor(elapsedMs: number) {
   };
 }
 
-/**
- * Full-screen cold-start panel: a spinner around the thinking pouch, plus
- * honest stage copy (fetching → waking the free server → loading your data)
- * with an elapsed-seconds counter so a sleeping backend doesn't look broken.
- */
 export function ServerWakeOverlay() {
   const net = useSyncExternalStore(subscribeNet, getNetActivity, () => EMPTY_NET);
   const [shown, setShown] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [startedAt, setStartedAt] = useState(0);
   const [now, setNow] = useState(0);
-  const busy = net.active > 0 && net.since != null;
+  // Eligible only while the server has not answered yet this load (cold start).
+  const eligible = net.active > 0 && net.since != null && !net.awake;
 
   useEffect(() => {
-    if (busy && shown && leaving) {
+    if (eligible && shown && leaving) {
       setLeaving(false);
       return;
     }
-    if (busy && !shown) {
+    if (eligible && !shown) {
       const since = net.since as number;
       const wait = Math.max(0, SHOW_AFTER_MS - (Date.now() - since));
       const timer = window.setTimeout(() => {
+        setStartedAt(since);
         setNow(Date.now());
         setShown(true);
         setLeaving(false);
       }, wait);
       return () => window.clearTimeout(timer);
     }
-    if (!busy && shown && !leaving) {
+    if (!eligible && shown && !leaving) {
       setLeaving(true);
       const timer = window.setTimeout(() => {
         setShown(false);
@@ -68,8 +68,8 @@ export function ServerWakeOverlay() {
       }, HIDE_FADE_MS);
       return () => window.clearTimeout(timer);
     }
-    if (!busy && !shown && leaving) setLeaving(false);
-  }, [busy, shown, leaving, net.since]);
+    if (!eligible && !shown && leaving) setLeaving(false);
+  }, [eligible, shown, leaving, net.since]);
 
   useEffect(() => {
     if (!shown) return;
@@ -78,7 +78,7 @@ export function ServerWakeOverlay() {
   }, [shown]);
 
   if (!shown) return null;
-  const elapsed = busy && net.since ? Math.max(0, now - net.since) : 0;
+  const elapsed = Math.max(0, now - startedAt);
   const copy = copyFor(elapsed);
   const seconds = Math.max(1, Math.round(elapsed / 1000));
 

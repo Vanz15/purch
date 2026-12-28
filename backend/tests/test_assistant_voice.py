@@ -47,6 +47,23 @@ def test_llm_reply_prompts_ask_for_terse_caveman_voice(monkeypatch):
         assert "2-3 sentences" not in system
 
 
+def test_advisor_prompt_embeds_snapshot_and_advice_rules(monkeypatch):
+    fake = _FakeClient()
+    monkeypatch.setattr(tone, "get_client", lambda: fake)
+    tone.generate_fallback_reply(
+        "should I buy an iPhone for 50k?",
+        "neutral",
+        [],
+        context="WALLETS: Gcash (Bank) ₱1,200.00.",
+    )
+    system = fake.completions.calls[0]["messages"][0]["content"]
+    assert "WALLETS: Gcash (Bank) ₱1,200.00." in system
+    assert "Pros and Cons" in system
+    assert "follow-up question" in system
+    assert "Never invent" in system
+    assert "ADVISOR" in system.upper()
+
+
 def test_deterministic_replies_have_no_emoji(monkeypatch, tmp_path):
     from sqlalchemy import create_engine, text
 

@@ -286,6 +286,74 @@ def test_logged_expense_moods(chat_env, monkeypatch):
     assert over.mood == "alert"
 
 
+def test_advice_action_uses_snapshot_and_history(chat_env, monkeypatch):
+    # "Should I buy X?" style questions must reach the advisor, not the logger,
+    # with the live money snapshot and the conversation history attached.
+    import importlib
+
+    mod = importlib.import_module("app.services.advisor_context")
+    monkeypatch.setattr(mod, "build_user_snapshot", lambda uid: "SNAPSHOT: Gcash ₱1,200; Food ₱500 left")
+    _script_decompose(chat_env, monkeypatch, [
+        {"action_type": "advice", "raw_segment": "should I buy an iPhone for 50k?"},
+    ])
+    captured = {}
+
+    def fake_reply(message, tone, history=None, context=""):
+        captured.update(message=message, history=history or [], context=context)
+        return "Pros: nice camera.\nCons: 50k hits your savings.\nVerdict: Wait."
+
+    monkeypatch.setattr(chat_env["nodes"], "generate_fallback_reply", fake_reply)
+    req = chat_env["chat"].ChatRequest(
+        message="should I buy an iPhone for 50k?",
+        history=[
+            {"role": "user", "content": "my goal is 100k emergency fund"},
+            {"role": "assistant", "content": "Noted."},
+        ],
+        client_request_id="adv-1",
+    )
+    reply = asyncio.run(chat_env["chat"].send_message(req, user_id="alice"))
+    assert "Verdict: Wait." in reply.response
+    assert reply.mood == "curious"
+    assert captured["context"].startswith("SNAPSHOT:")
+    assert any("emergency fund" in h["content"] for h in captured["history"])
+    assert captured["message"] == "should I buy an iPhone for 50k?"
+
+
+def test_advisor_snapshot_includes_profile_wallets_budgets_spending(chat_env, monkeypatch):
+    import importlib
+
+    import db.models as db_models
+
+    mod = importlib.import_module("app.services.advisor_context")
+    monkeypatch.setattr(mod, "_load_profile", lambda uid: {
+        "display_name": "Vanz",
+        "monthly_income": 18500,
+        "paydays": [15, 30],
+        "ef_current": 30000,
+        "ef_target": 100000,
+        "categories": [{"name": "Food", "kind": "need", "monthly_limit": 3000}],
+        "commitments": [{"name": "Rent", "amount": 5000, "due_day": 1}],
+        "checkins": ["2026-12-27"],
+    })
+    monkeypatch.setattr(db_models, "get_user_categories", lambda uid: ["Food"])
+    monkeypatch.setattr(db_models, "get_budget", lambda uid, cat, period="monthly": 1000 if cat == "Food" else None)
+    monkeypatch.setattr(db_models, "get_month_spent", lambda uid, cat: 850)
+    monkeypatch.setattr(db_models, "query_transactions", lambda uid, **kw: [
+        {"item": "coffee", "amount": 150, "category": "Food", "tx_timestamp": "2026-12-28 09:00:00"}
+    ])
+    monkeypatch.setattr(db_models, "get_recent_transactions", lambda uid, limit=8: [
+        {"item": "coffee", "amount": 150, "category": "Food", "tx_timestamp": "2026-12-28 09:00:00"}
+    ])
+    snap = mod.build_user_snapshot("alice")
+    assert "monthly take-home ₱18,500.00" in snap
+    assert "EMERGENCY FUND: ₱30,000.00 saved of ₱100,000.00 target" in snap
+    assert "Rent ₱5,000.00" in snap
+    assert "Gcash (Bank) ₱1,500.00" in snap
+    assert "Food ₱850.00 of ₱1,000.00 (₱150.00 left)" in snap
+    assert "SPENT THIS MONTH SO FAR: ₱150.00" in snap
+    assert "coffee ₱150.00 (Food)" in snap
+
+
 def test_fallback_reply_is_curious_and_fatal_error_is_oops(chat_env, monkeypatch):
     _script_decompose(chat_env, monkeypatch, [{"action_type": "chat", "raw_segment": "hello"}])
     monkeypatch.setattr(chat_env["nodes"], "generate_fallback_reply", lambda *a, **k: "Hi. Try “coffee 150 gcash”.")

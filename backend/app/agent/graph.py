@@ -38,6 +38,7 @@ ACTION_HANDLERS = {
     "delete_budget": budget_action_node,
     "edit_transaction": edit_transaction_node,
     "wallet_action": wallet_action_node,
+    "advice": fallback_reply_node,
     "chat": fallback_reply_node,
 }
 

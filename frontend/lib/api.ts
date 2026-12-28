@@ -16,20 +16,38 @@ function resolveApiUrl(): string {
 }
 
 // ---- Global network activity (drives the cold-start wake overlay) ----------
-export type NetActivity = { active: number; since: number | null };
-let netState: NetActivity = { active: 0, since: null };
+// `awake` = the backend has answered at least once since this page load (or
+// since a long idle gap that could let Render's free server fall asleep).
+// The wake overlay only ever shows while !awake, i.e. while we are actually
+// waiting for the Render instance — never for chat answers or page switches.
+export type NetActivity = { active: number; since: number | null; awake: boolean };
+const COLD_IDLE_MS = 10 * 60 * 1000;
+let netState: NetActivity = { active: 0, since: null, awake: false };
+let lastServerReplyAt = 0;
 const netListeners = new Set<() => void>();
 
 function emitNet() {
   netListeners.forEach((fn) => fn());
 }
 function beginNet() {
-  netState = { active: netState.active + 1, since: netState.since ?? Date.now() };
+  const now = Date.now();
+  let awake = netState.awake;
+  if (netState.active === 0 && lastServerReplyAt > 0 && now - lastServerReplyAt > COLD_IDLE_MS) {
+    awake = false; // been idle long enough that Render may have put the server to sleep again
+  }
+  netState = { active: netState.active + 1, since: netState.since ?? now, awake };
   emitNet();
+}
+function markServerAwake() {
+  lastServerReplyAt = Date.now();
+  if (!netState.awake) {
+    netState = { ...netState, awake: true };
+    emitNet();
+  }
 }
 function endNet() {
   const active = Math.max(0, netState.active - 1);
-  netState = { active, since: active > 0 ? netState.since : null };
+  netState = { active, since: active > 0 ? netState.since : null, awake: netState.awake };
   emitNet();
 }
 /** Subscribe to "API requests in flight" (for the wake overlay). */
@@ -66,6 +84,8 @@ async function authedFetch(
     }
 
     const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+    // Any HTTP answer (even a 4xx) proves the Render instance is awake.
+    markServerAwake();
     if (res.status === 401) {
       throw new Error("AUTH_REQUIRED");
     }
