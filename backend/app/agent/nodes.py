@@ -297,8 +297,11 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         try:
             from app.services import web_lookup
 
-            if web_lookup.needs_web(state["message"]):
-                web = web_lookup.search_web(state["message"])
+            # Resolve follow-ups ("yes check again") to the earlier live
+            # question so a lookup actually runs again.
+            query = web_lookup.resolve_query(state["message"], state.get("history"))
+            if query:
+                web = web_lookup.search_web(query)
                 if web:
                     context += (
                         "\n\nWEB RESULTS (fetched just now from the internet; snippets may be incomplete "
@@ -311,8 +314,8 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                         "current/live facts, say plainly you could not check online right now and why you "
                         "cannot confirm it; do not guess current prices, rates, or news."
                     )
-        except Exception:
-            pass
+        except Exception as e:
+            logger.exception(f"web lookup failed before advisor: {e}")
     except Exception:
         context = ""
     try:

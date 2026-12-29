@@ -120,6 +120,63 @@ def test_search_web_fails_soft(monkeypatch):
     assert web_lookup.search_web("anything") == ""
 
 
+def test_followup_check_resolves_earlier_live_question():
+    history = [
+        {"role": "user", "content": "what is the price of bitcoin right now?"},
+        {"role": "assistant", "content": "Can't check online right now."},
+    ]
+    assert web_lookup.resolve_query("yes check again", history) == "what is the price of bitcoin right now?"
+    assert web_lookup.resolve_query("check again", history) == "what is the price of bitcoin right now?"
+    assert web_lookup.resolve_query("what is the price of ethereum now?", history) == "what is the price of ethereum now?"
+    assert web_lookup.resolve_query("yes check again", []) == ""
+    assert web_lookup.resolve_query(
+        "check again", [{"role": "user", "content": "should I buy a laptop?"}]
+    ) == ""
+
+
+def test_search_web_prepends_live_crypto_price(monkeypatch):
+    def fake_urlopen(req, timeout=0):
+        if "coingecko.com" in req.full_url:
+            return _Resp(json.dumps({
+                "bitcoin": {"usd": 49201, "php": 3169783, "usd_24h_change": 1.9148},
+            }).encode("utf-8"))
+        return _Resp(_rss([("Bitcoin moves higher", "https://news.example/btc", "BTC gained today.")]))
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.search_web("what is the price of bitcoin right now")
+    assert out.startswith(
+        "CRYPTO PRICE (live, fetched just now; source: coingecko.com): "
+        "Bitcoin = $49,201.00; ₱3,169,783.00; 24h +1.91%"
+    )
+    assert "Bitcoin moves higher" in out
+
+
+def test_crypto_price_falls_back_to_yahoo_finance(monkeypatch):
+    def fake_urlopen(req, timeout=0):
+        url = req.full_url
+        if "coingecko.com" in url:
+            raise OSError("blocked")
+        if "PHP=X" in url:
+            return _Resp(json.dumps({
+                "chart": {"result": [{"meta": {"regularMarketPrice": 64.343}}]}
+            }).encode("utf-8"))
+        if "BTC-USD" in url:
+            return _Resp(json.dumps({
+                "chart": {"result": [{"meta": {
+                    "regularMarketPrice": 50000,
+                    "chartPreviousClose": 49000,
+                }}]}
+            }).encode("utf-8"))
+        return _Resp(_rss([]))
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.search_web("bitcoin price today")
+    assert out.startswith(
+        "CRYPTO PRICE (live, fetched just now; source: finance.yahoo.com): "
+        "Bitcoin = $50,000.00; ₱3,217,150.00; 24h +2.04%"
+    )
+
+
 # ── money rules mirror the Plan page ─────────────────────────────────────
 
 
@@ -213,3 +270,31 @@ def test_fallback_node_passes_web_results_or_honest_failure(monkeypatch):
     assert "WEB LOOKUP" in captured["context"]
     assert "could not check online" in captured["context"]
     assert "WEB RESULTS" not in captured["context"]
+
+
+def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
+    import agent.nodes as nodes
+
+    captured = {}
+
+    def fake_search(query):
+        captured["query"] = query
+        return "- Bitcoin live price line"
+
+    def fake_reply(message, tone, history=None, context=""):
+        captured["context"] = context
+        return "ok"
+
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
+    monkeypatch.setattr(web_lookup, "search_web", fake_search)
+
+    history = [
+        {"role": "user", "content": "what is the price of bitcoin right now?"},
+        {"role": "assistant", "content": "Can't check online right now."},
+    ]
+    nodes.fallback_reply_node({"user_id": "alice", "message": "yes check again", "history": history})
+    assert captured["query"] == "what is the price of bitcoin right now?"
+    assert "WEB RESULTS" in captured["context"]
+    assert "Bitcoin live price line" in captured["context"]

@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import re
 import urllib.parse
 import urllib.request
+
+logger = logging.getLogger("purch.web")
 
 # Time-sensitive / factual questions worth a live check. Personal spending
 # questions are handled by the snapshot, so they are excluded below.
@@ -62,6 +65,37 @@ _UA = "PurchAssistant/1.0 (https://the-purch.vercel.app; contact: aivann.martine
 _BING_NEWS_RSS = "https://www.bing.com/news/search?format=rss&setlang=en&cc=PH&q="
 _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?hl=en-PH&gl=PH&ceid=PH:en&q="
 _FX_API = "https://open.er-api.com/v6/latest/"
+_CRYPTO_API = "https://api.coingecko.com/api/v3/simple/price"
+_YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/"
+# alias -> (coingecko id, yahoo symbol, display name); longer aliases first.
+_CRYPTO_ALIASES = {
+    "bitcoin": ("bitcoin", "BTC-USD", "Bitcoin"),
+    "btc": ("bitcoin", "BTC-USD", "Bitcoin"),
+    "ethereum": ("ethereum", "ETH-USD", "Ethereum"),
+    "ether": ("ethereum", "ETH-USD", "Ethereum"),
+    "eth": ("ethereum", "ETH-USD", "Ethereum"),
+    "solana": ("solana", "SOL-USD", "Solana"),
+    "ripple": ("ripple", "XRP-USD", "XRP"),
+    "xrp": ("ripple", "XRP-USD", "XRP"),
+    "dogecoin": ("dogecoin", "DOGE-USD", "Dogecoin"),
+    "doge": ("dogecoin", "DOGE-USD", "Dogecoin"),
+    "cardano": ("cardano", "ADA-USD", "Cardano"),
+    "binance coin": ("binancecoin", "BNB-USD", "BNB"),
+    "bnb": ("binancecoin", "BNB-USD", "BNB"),
+    "tether": ("tether", "USDT-USD", "Tether"),
+    "usdt": ("tether", "USDT-USD", "Tether"),
+}
+# Short follow-ups to a previous live-lookup question ("yes check again").
+_FOLLOWUP_CHECK_RE = re.compile(
+    r"^(?:"
+    r"(?:(?:yes|yeah|yep|yup|sure|ok|okay|alright|go ahead|do it|again|now|please|pls)[\s,!.]*)+"
+    r"|(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|pls)[\s,!.]*)*"
+    r"(?:(?:can|could|would)\s+you\s+)?"
+    r"(?:check|look|search|try|verify|fetch|retry|do)\b.{0,60}"
+    r"|(?:how|what)\s+about\s+(?:now|today)\??"
+    r")$",
+    re.I,
+)
 _ITEM_RE = re.compile(r"<item>(.*?)</item>", re.S)
 _TITLE_RE = re.compile(r"<title>(.*?)</title>", re.S)
 _DESC_RE = re.compile(r"<description>(.*?)</description>", re.S)
@@ -154,6 +188,133 @@ def _fx_line(query: str) -> str:
         return ""
 
 
+def resolve_query(message: str, history: list[dict] | None = None) -> str:
+    """Pick the query to look up now.
+
+    A short follow-up like "yes check again" has no keywords, but still refers
+    to the last time-sensitive question in the conversation history. Reuse that
+    earlier user question so the advisor actually checks again instead of
+    pretending it did.
+    """
+    text = (message or "").strip()
+    if not text:
+        return ""
+    if needs_web(text):
+        return text
+    if not _FOLLOWUP_CHECK_RE.match(text):
+        return ""
+    user_msgs: list[str] = []
+    for turn in history or []:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "").strip().lower()
+        content = turn.get("content")
+        if content is None:
+            content = turn.get("text")
+        prev = " ".join(str(content or "").split())
+        if role in ("user", "human") and prev:
+            user_msgs.append(prev)
+    for prev in reversed(user_msgs[-6:]):
+        if needs_web(prev):
+            return prev
+    return ""
+
+
+def _fetch_json(url: str, timeout: float = 6.0) -> dict:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": _UA,
+            "Accept": "application/json",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read(250_000).decode("utf-8", "replace"))
+
+
+def _crypto_matches(query: str) -> list[tuple[str, str, str]]:
+    low = (query or "").lower()
+    found: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for alias, (cid, symbol, label) in _CRYPTO_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", low) and cid not in seen:
+            seen.add(cid)
+            found.append((cid, symbol, label))
+            if len(found) >= 3:
+                break
+    return found
+
+
+def _fmt_change(change: float) -> str:
+    return f"24h {change:+.2f}%"
+
+
+def _crypto_line(query: str) -> str:
+    """Exact live crypto prices from CoinGecko (Yahoo Finance as backup)."""
+    matches = _crypto_matches(query)
+    if not matches:
+        return ""
+    ids = ",".join(m[0] for m in matches)
+    url = (
+        f"{_CRYPTO_API}?ids={urllib.parse.quote(ids, safe=',')}"
+        "&vs_currencies=usd,php&include_24hr_change=true&include_last_updated_at=true"
+    )
+    try:
+        data = _fetch_json(url, timeout=6.0)
+        parts: list[str] = []
+        for cid, _symbol, label in matches:
+            row = data.get(cid) or {}
+            usd = row.get("usd")
+            if not isinstance(usd, (int, float)):
+                continue
+            bits = [f"{label} = ${float(usd):,.2f}"]
+            php = row.get("php")
+            if isinstance(php, (int, float)):
+                bits.append(f"₱{float(php):,.2f}")
+            chg = row.get("usd_24h_change")
+            if isinstance(chg, (int, float)):
+                bits.append(_fmt_change(float(chg)))
+            parts.append("; ".join(bits))
+        if parts:
+            return "CRYPTO PRICE (live, fetched just now; source: coingecko.com): " + " | ".join(parts)
+        logger.warning("web lookup coingecko returned no usable rows for %s", ids)
+    except Exception as exc:
+        logger.warning("web lookup coingecko failed: %s: %s", type(exc).__name__, exc)
+
+    # Yahoo Finance fallback (spot price + previous close; PHP via PHP=X).
+    fx_php: float | None = None
+    try:
+        fx_data = _fetch_json(f"{_YAHOO_CHART}PHP=X?range=1d&interval=1d", timeout=5.0)
+        fx_meta = ((fx_data.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+        fx_rate = fx_meta.get("regularMarketPrice")
+        if isinstance(fx_rate, (int, float)) and fx_rate > 0:
+            fx_php = float(fx_rate)
+    except Exception as exc:
+        logger.warning("web lookup yahoo fx failed: %s: %s", type(exc).__name__, exc)
+
+    parts = []
+    for _cid, symbol, label in matches:
+        try:
+            data = _fetch_json(f"{_YAHOO_CHART}{symbol}?range=1d&interval=1d", timeout=5.0)
+            meta = ((data.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+            price = meta.get("regularMarketPrice")
+            if not isinstance(price, (int, float)):
+                continue
+            bits = [f"{label} = ${float(price):,.2f}"]
+            if fx_php:
+                bits.append(f"₱{float(price) * fx_php:,.2f}")
+            prev = meta.get("chartPreviousClose") or meta.get("previousClose")
+            if isinstance(prev, (int, float)) and prev > 0:
+                bits.append(_fmt_change((float(price) - float(prev)) / float(prev) * 100.0))
+            parts.append("; ".join(bits))
+        except Exception as exc:
+            logger.warning("web lookup yahoo %s failed: %s: %s", symbol, type(exc).__name__, exc)
+    if parts:
+        return "CRYPTO PRICE (live, fetched just now; source: finance.yahoo.com): " + " | ".join(parts)
+    return ""
+
+
 def _fetch_feed(url: str, timeout: float = 7.0) -> str:
     req = urllib.request.Request(
         url,
@@ -200,14 +361,19 @@ def search_web(query: str, max_results: int = 4, max_chars: int = 1200) -> str:
     fx = _fx_line(text)
     if fx:
         parts.append(fx)
+    crypto = _crypto_line(text)
+    if crypto:
+        parts.append(crypto)
     # News first (fresh, dated, and bot-friendly); Google News as fallback.
-    for base in (_BING_NEWS_RSS, _GOOGLE_NEWS_RSS):
+    for label, base in (("Bing News", _BING_NEWS_RSS), ("Google News", _GOOGLE_NEWS_RSS)):
         try:
             body = _fetch_feed(base + q)
             lines = _parse_items(body, max_results)
             if lines:
                 parts.extend(lines)
                 break
-        except Exception:
+            logger.info("web lookup %s returned no usable items for %r", label, text[:120])
+        except Exception as exc:
+            logger.warning("web lookup %s failed: %s: %s", label, type(exc).__name__, exc)
             continue
     return "\n".join(parts)[:max_chars]
