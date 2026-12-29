@@ -305,7 +305,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                 web = web_lookup.search_web(query)
                 if web:
                     web_block = web
+                    logger.info("advisor web lookup ok: query=%r chars=%d", query[:120], len(web))
                 else:
+                    logger.warning("advisor web lookup empty: query=%r", query[:120])
                     context += (
                         "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
                         "current/live facts, say plainly you could not check online right now and why you "

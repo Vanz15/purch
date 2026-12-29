@@ -86,6 +86,9 @@ _FX_API = "https://open.er-api.com/v6/latest/"
 _CRYPTO_API = "https://api.coingecko.com/api/v3/simple/price"
 _COINPAPRIKA_API = "https://api.coinpaprika.com/v1/tickers"
 _YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/"
+_BLOCKCHAIN_TICKER = "https://blockchain.info/ticker"
+_BINANCE_24H = "https://api.binance.com/api/v3/ticker/24hr?symbol="
+_COINLORE_TICKER = "https://api.coinlore.net/api/ticker/?id="
 _COINPAPRIKA_IDS = {
     "bitcoin": "btc-bitcoin",
     "ethereum": "eth-ethereum",
@@ -96,6 +99,26 @@ _COINPAPRIKA_IDS = {
     "binancecoin": "bnb-binance-coin",
     "tether": "usdt-tether",
 }
+_BINANCE_SYMBOLS = {
+    "bitcoin": "BTCUSDT",
+    "ethereum": "ETHUSDT",
+    "solana": "SOLUSDT",
+    "ripple": "XRPUSDT",
+    "dogecoin": "DOGEUSDT",
+    "cardano": "ADAUSDT",
+    "binancecoin": "BNBUSDT",
+}
+_COINLORE_IDS = {
+    "bitcoin": "90",
+    "ethereum": "80",
+    "solana": "48543",
+    "ripple": "58",
+    "dogecoin": "2",
+    "cardano": "257",
+    "binancecoin": "2710",
+    "tether": "518",
+}
+_fx_cache: tuple[float, float] | None = None
 # alias -> (coingecko id, yahoo symbol, display name); longer aliases first.
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "BTC-USD", "Bitcoin"),
@@ -290,20 +313,46 @@ def _crypto_entry(label: str, usd: object, php: object = None, chg: object = Non
     return "; ".join(bits)
 
 
+def _num(value: object) -> float | None:
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    if out != out or out in (float("inf"), float("-inf")):
+        return None
+    return out
+
+
+def _usd_to_php() -> float | None:
+    global _fx_cache
+    now = time.time()
+    if _fx_cache and now - _fx_cache[0] < 300:
+        return _fx_cache[1]
+    try:
+        data = _fetch_json(f"{_FX_API}USD", timeout=5.0)
+        rate = _num((data.get("rates") or {}).get("PHP"))
+        if rate and rate > 0:
+            _fx_cache = (now, rate)
+            return rate
+    except Exception as exc:
+        logger.warning("web lookup fx-php failed: %s: %s", type(exc).__name__, exc)
+    return None
+
+
 def _crypto_line(query: str) -> str:
-    """Exact live crypto prices; tries several public APIs since shared hosts get 429s."""
+    """Exact live crypto prices; shared hosts get 429s, so try several public APIs."""
     matches = _crypto_matches(query)
     if not matches:
         return ""
 
-    # 1) CoinGecko (USD/PHP/24h in one call).
+    # 1) CoinGecko (one call for all coins, USD + PHP + 24h).
     ids = ",".join(m[0] for m in matches)
-    url = (
-        f"{_CRYPTO_API}?ids={urllib.parse.quote(ids, safe=',')}"
-        "&vs_currencies=usd,php&include_24hr_change=true&include_last_updated_at=true"
-    )
     try:
-        data = _fetch_json(url, timeout=6.0)
+        data = _fetch_json(
+            f"{_CRYPTO_API}?ids={urllib.parse.quote(ids, safe=',')}"
+            "&vs_currencies=usd,php&include_24hr_change=true&include_last_updated_at=true",
+            timeout=5.0,
+        )
         parts = []
         for cid, _symbol, label in matches:
             row = data.get(cid) or {}
@@ -323,7 +372,7 @@ def _crypto_line(query: str) -> str:
             pid = _COINPAPRIKA_IDS.get(cid)
             if not pid:
                 continue
-            data = _fetch_json(f"{_COINPAPRIKA_API}/{pid}?quotes=USD,PHP", timeout=6.0)
+            data = _fetch_json(f"{_COINPAPRIKA_API}/{pid}?quotes=USD,PHP", timeout=5.0)
             quotes = data.get("quotes") or {}
             usd_q = quotes.get("USD") or {}
             php_q = quotes.get("PHP") or {}
@@ -337,32 +386,79 @@ def _crypto_line(query: str) -> str:
     except Exception as exc:
         logger.warning("web lookup coinpaprika failed: %s: %s", type(exc).__name__, exc)
 
-    # 3) Yahoo Finance (spot price + previous close; PHP via PHP=X).
+    # 3) Blockchain.info ticker (Bitcoin only; exact USD + PHP).
+    if any(cid == "bitcoin" for cid, _s, _l in matches):
+        try:
+            data = _fetch_json(_BLOCKCHAIN_TICKER, timeout=5.0)
+            usd = (data.get("USD") or {}).get("last")
+            php = (data.get("PHP") or {}).get("last")
+            line = _crypto_entry("Bitcoin", usd, php)
+            if line:
+                return "CRYPTO PRICE (live, fetched just now; source: blockchain.info): " + line
+        except Exception as exc:
+            logger.warning("web lookup blockchain failed: %s: %s", type(exc).__name__, exc)
+
+    # 4) Binance 24h (USDT ~ USD; PHP converted with live FX).
+    try:
+        fx = _usd_to_php()
+        parts = []
+        for cid, _symbol, label in matches:
+            bsym = _BINANCE_SYMBOLS.get(cid)
+            if not bsym:
+                continue
+            data = _fetch_json(f"{_BINANCE_24H}{bsym}", timeout=5.0)
+            price = _num(data.get("lastPrice"))
+            chg = _num(data.get("priceChangePercent"))
+            line = _crypto_entry(label, price, price * fx if price and fx else None, chg)
+            if line:
+                parts.append(line)
+        if parts:
+            return "CRYPTO PRICE (live, fetched just now; source: binance.com): " + " | ".join(parts)
+    except Exception as exc:
+        logger.warning("web lookup binance failed: %s: %s", type(exc).__name__, exc)
+
+    # 5) CoinLore (USD + 24h; PHP converted with live FX).
+    try:
+        fx = _usd_to_php()
+        parts = []
+        for cid, _symbol, label in matches:
+            lid = _COINLORE_IDS.get(cid)
+            if not lid:
+                continue
+            data = _fetch_json(f"{_COINLORE_TICKER}{lid}", timeout=5.0)
+            row = data[0] if isinstance(data, list) and data else {}
+            price = _num(row.get("price_usd"))
+            chg = _num(row.get("percent_change_24h"))
+            line = _crypto_entry(label, price, price * fx if price and fx else None, chg)
+            if line:
+                parts.append(line)
+        if parts:
+            return "CRYPTO PRICE (live, fetched just now; source: coinlore.com): " + " | ".join(parts)
+    except Exception as exc:
+        logger.warning("web lookup coinlore failed: %s: %s", type(exc).__name__, exc)
+
+    # 6) Yahoo Finance (spot price + previous close; PHP via PHP=X).
     fx_php: float | None = None
     try:
-        fx_data = _fetch_json(f"{_YAHOO_CHART}PHP=X?range=1d&interval=1d", timeout=5.0)
+        fx_data = _fetch_json(f"{_YAHOO_CHART}PHP=X?range=1d&interval=1d", timeout=4.0)
         fx_meta = ((fx_data.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
-        fx_rate = fx_meta.get("regularMarketPrice")
-        if isinstance(fx_rate, (int, float)) and fx_rate > 0:
-            fx_php = float(fx_rate)
+        fx_rate = _num(fx_meta.get("regularMarketPrice"))
+        if fx_rate and fx_rate > 0:
+            fx_php = fx_rate
     except Exception as exc:
         logger.warning("web lookup yahoo fx failed: %s: %s", type(exc).__name__, exc)
 
     parts = []
     for _cid, symbol, label in matches:
         try:
-            data = _fetch_json(f"{_YAHOO_CHART}{symbol}?range=1d&interval=1d", timeout=5.0)
+            data = _fetch_json(f"{_YAHOO_CHART}{symbol}?range=1d&interval=1d", timeout=4.0)
             meta = ((data.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
-            price = meta.get("regularMarketPrice")
-            if not isinstance(price, (int, float)):
+            price = _num(meta.get("regularMarketPrice"))
+            if not price:
                 continue
-            prev = meta.get("chartPreviousClose") or meta.get("previousClose")
-            chg = (
-                (float(price) - float(prev)) / float(prev) * 100.0
-                if isinstance(prev, (int, float)) and prev > 0
-                else None
-            )
-            line = _crypto_entry(label, price, float(price) * fx_php if fx_php else None, chg)
+            prev = _num(meta.get("chartPreviousClose") or meta.get("previousClose"))
+            chg = (price - prev) / prev * 100.0 if price and prev else None
+            line = _crypto_entry(label, price, price * fx_php if fx_php else None, chg)
             if line:
                 parts.append(line)
         except Exception as exc:
@@ -472,6 +568,9 @@ def probe() -> dict:
     targets = [
         ("coingecko", f"{_CRYPTO_API}?ids=bitcoin&vs_currencies=usd,php"),
         ("coinpaprika", f"{_COINPAPRIKA_API}/btc-bitcoin?quotes=USD,PHP"),
+        ("blockchain", _BLOCKCHAIN_TICKER),
+        ("binance", f"{_BINANCE_24H}BTCUSDT"),
+        ("coinlore", f"{_COINLORE_TICKER}90"),
         ("yahoo", f"{_YAHOO_CHART}BTC-USD?range=1d&interval=1d"),
         ("fx", f"{_FX_API}USD"),
         ("bing_news", f"{_BING_NEWS_RSS}bitcoin"),

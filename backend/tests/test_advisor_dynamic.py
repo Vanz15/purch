@@ -187,6 +187,43 @@ def test_crypto_price_falls_back_to_coinpaprika_when_coingecko_429(monkeypatch):
     )
 
 
+def test_crypto_price_falls_back_to_blockchain_ticker(monkeypatch):
+    def fake_urlopen(req, timeout=0, **kwargs):
+        url = req.full_url
+        if "blockchain.info" in url:
+            return _Resp(json.dumps({
+                "USD": {"last": 50000},
+                "PHP": {"last": 3200000},
+            }).encode("utf-8"))
+        raise OSError("blocked")
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.search_web("bitcoin price today")
+    assert out.startswith(
+        "CRYPTO PRICE (live, fetched just now; source: blockchain.info): "
+        "Bitcoin = $50,000.00; ₱3,200,000.00"
+    )
+
+
+def test_crypto_price_falls_back_to_binance_with_fx(monkeypatch):
+    monkeypatch.setattr(web_lookup, "_fx_cache", None)
+
+    def fake_urlopen(req, timeout=0, **kwargs):
+        url = req.full_url
+        if "open.er-api.com" in url:
+            return _Resp(json.dumps({"rates": {"PHP": 64.0}}).encode("utf-8"))
+        if "binance.com" in url and "ETHUSDT" in url:
+            return _Resp(json.dumps({"lastPrice": "2000", "priceChangePercent": "3.50"}).encode("utf-8"))
+        raise OSError("blocked")
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.search_web("ethereum price today")
+    assert out.startswith(
+        "CRYPTO PRICE (live, fetched just now; source: binance.com): "
+        "Ethereum = $2,000.00; ₱128,000.00; 24h +3.50%"
+    )
+
+
 def test_crypto_price_falls_back_to_yahoo_finance(monkeypatch):
     def fake_urlopen(req, timeout=0, **kwargs):
         url = req.full_url

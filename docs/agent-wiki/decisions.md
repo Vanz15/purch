@@ -294,3 +294,11 @@
 - v024: fallback_reply_node now passes successful lookup as `live_web` separate from user snapshot; generate_fallback_reply appends a trailing `LIVE WEB RESULTS (authoritative, fetched just now for this reply; ignore older chat messages...)` block to the USER message (never truncated by history formatting). System prompt explicitly: use LIVE WEB RESULTS, quote live CRYPTO PRICE/FX RATE first, ignore earlier assistant messages claiming web failed; only claim online check if LIVE WEB RESULTS present.
 - /health/web?q=...&advise=1 runs the actual advisor fallback_reply_node for two fixed self-test queries only ("what is the price of bitcoin right now" and "yes check again" with synthetic prior refusal history), returns advice_preview; lets us verify model behavior live without user auth. Other queries ignore advise.
 - Backend version 024. Tests 121 passed, 25 skipped, including live_web placement in user message and followup rerun.
+
+## 2026-12-29 — 036 Crypto price multi-source fallback chain (v025)
+
+- v024 self-test on Render proved LIVE WEB RESULTS pipeline works: advisor self-test quoted live Bitcoin price for both "what is the price of bitcoin right now" and "yes check again" follow-up with stale refusal history. Render v024 probe: coinpaprika 200, bing/google/fx 200, coingecko/yahoo 429.
+- User's app reply said lookup ran but no bitcoin price number came through -> that request's live_web had news only, meaning crypto price source returned empty (CoinPaprika transient failure; CoinGecko/Yahoo permanently 429 on Render). Single crypto source was fragile.
+- v025 `_crypto_line` now tries in order: CoinGecko -> CoinPaprika -> Blockchain.info ticker (BTC, USD+PHP) -> Binance 24h (USDT~USD, PHP via FX) -> CoinLore (USD+24h, PHP via FX) -> Yahoo Finance. FX rate cached 300s in `_fx_cache`; numeric parsing via `_num`. Probe includes blockchain, binance, coinlore.
+- fallback_reply_node logs `advisor web lookup ok: query=... chars=...` or `advisor web lookup empty: query=...` for Render log verification.
+- Backend version 025. Tests 123 passed, 25 skipped. Need Render deploy; check /health/web?q=...&advise=1 live.
