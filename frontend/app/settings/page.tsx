@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, friendlyApiError } from "@/lib/api";
+import { api, friendlyApiError, peekCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
@@ -16,9 +16,11 @@ import { signOutPurch } from "@/lib/signout";
 export default function SettingsPage() {
   const router = useRouter();
   const auth = useAuthGuard();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [times, setTimes] = useState<string[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedProfileRes = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
+  const initialProfile = cachedProfileRes?.onboarding_complete ? normalizeProfile(cachedProfileRes.profile) : null;
+  const [profile, setProfile] = useState<Profile | null>(() => initialProfile);
+  const [times, setTimes] = useState<string[]>(() => initialProfile?.reminder_times || []);
+  const [loading, setLoading] = useState(() => !initialProfile);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -26,6 +28,9 @@ export default function SettingsPage() {
   useEffect(() => {
     if (!auth.ready) return;
     let alive = true;
+    // Warm the Home caches so Plan/Settings → Home is instant.
+    api.analytics.get(0, 0).catch(() => {});
+    api.wallets.list(false).catch(() => {});
     api.profile
       .get()
       .then((res) => {
@@ -48,6 +53,16 @@ export default function SettingsPage() {
       alive = false;
     };
   }, [auth.ready, router]);
+
+  // Action notes stay for 5 seconds, then disappear and give the space back.
+  useEffect(() => {
+    if (!profile || (!saved && !error)) return;
+    const timer = setTimeout(() => {
+      setSaved("");
+      setError("");
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [saved, error, profile]);
 
   async function saveReminders() {
     if (!profile) return;

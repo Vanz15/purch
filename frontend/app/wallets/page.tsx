@@ -25,8 +25,11 @@ const CLEAN_ERR = (e: any) => String(e?.message || "Something went wrong.").repl
 
 export default function WalletsPage() {
   const auth = useAuthGuard();
-  const [wallets, setWallets] = useState<WalletRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const cachedWallets =
+    peekCache<{ wallets: WalletRow[] }>("wallets:true") ??
+    peekCache<{ wallets: WalletRow[] }>("wallets:false");
+  const [wallets, setWallets] = useState<WalletRow[]>(() => cachedWallets?.wallets || []);
+  const [loading, setLoading] = useState(() => !cachedWallets?.wallets);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -53,10 +56,19 @@ export default function WalletsPage() {
     }
   }, []);
 
+  // Action notes auto-dismiss after 5 seconds.
+  useEffect(() => {
+    if (!error) return;
+    const timer = setTimeout(() => setError(""), 5000);
+    return () => clearTimeout(timer);
+  }, [error]);
+
   useEffect(() => {
     if (!auth.ready) return;
     // Paint cached wallets instantly, then refresh balances silently.
-    const cached = peekCache<{ wallets: WalletRow[] }>("wallets:true");
+    const cached =
+      peekCache<{ wallets: WalletRow[] }>("wallets:true") ??
+      peekCache<{ wallets: WalletRow[] }>("wallets:false");
     if (cached?.wallets) {
       setWallets(cached.wallets);
       setLoading(false);

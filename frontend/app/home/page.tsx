@@ -39,10 +39,21 @@ const KIND_META = {
 export default function HomePage() {
   const router = useRouter();
   const auth = useAuthGuard();
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
-  const [wallets, setWallets] = useState<WalletRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Lazy-init from in-memory cache so client-side navigation (Plan/Settings →
+  // Home) paints instantly instead of flashing a loading skeleton. On a hard
+  // reload the cache is empty on both server and client, so no hydration diff.
+  const cachedProfileRes = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
+  const cachedAnalytics = peekCache<AnalyticsResponse>("analytics:0:0");
+  const cachedWallets = peekCache<{ wallets: WalletRow[] }>("wallets:false");
+  const hasCachedHome = !!(cachedProfileRes?.onboarding_complete && cachedAnalytics);
+  const [profile, setProfile] = useState<Profile | null>(() =>
+    cachedProfileRes?.onboarding_complete ? normalizeProfile(cachedProfileRes.profile) : null
+  );
+  const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(() => cachedAnalytics ?? null);
+  const [wallets, setWallets] = useState<WalletRow[]>(() =>
+    (cachedWallets?.wallets || []).filter((x) => !x.is_archived)
+  );
+  const [loading, setLoading] = useState(() => !hasCachedHome);
   const [error, setError] = useState("");
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [parts, setParts] = useState<Record<string, SpendCategory[]>>({});
@@ -81,7 +92,8 @@ export default function HomePage() {
 
   useEffect(() => {
     if (!auth.ready) return;
-    // Paint cached numbers immediately, then refresh them silently.
+    // Cached profile + analytics already painted by the lazy initial state;
+    // refresh fresh numbers silently. Otherwise do a normal load.
     const cp = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
     const ca = peekCache<AnalyticsResponse>("analytics:0:0");
     const cw = peekCache<{ wallets: WalletRow[] }>("wallets:false");

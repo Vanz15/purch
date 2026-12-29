@@ -24,14 +24,23 @@ const WHAT_IF_SEGMENTS: RatioSegment[] = [
 export default function PlanPage() {
   const router = useRouter();
   const auth = useAuthGuard();
-  const [profile, setProfile] = useState<Profile | null>(null);
+  // Lazy-init from cache so returning to Plan paints instantly.
+  const cachedProfileRes = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
+  const cachedAnalytics = peekCache<any>("analytics:0:0");
+  const [profile, setProfile] = useState<Profile | null>(() =>
+    cachedProfileRes?.onboarding_complete ? normalizeProfile(cachedProfileRes.profile) : null
+  );
   const [whatIf, setWhatIf] = useState<number[]>([50, 20, 20, 10]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !cachedProfileRes?.onboarding_complete);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
   const [newCategory, setNewCategory] = useState("");
-  const [spentByCat, setSpentByCat] = useState<Record<string, number>>({});
+  const [spentByCat, setSpentByCat] = useState<Record<string, number>>(() => {
+    const map: Record<string, number> = {};
+    for (const c of cachedAnalytics?.categories || []) map[String(c.category)] = Number(c.total) || 0;
+    return map;
+  });
 
   useEffect(() => {
     if (!auth.ready) return;
@@ -66,6 +75,16 @@ export default function PlanPage() {
     }).catch(() => {});
     return () => { alive = false; };
   }, [auth.ready, router]);
+
+  // Saved / error notes auto-dismiss after 5 seconds so the plan stays clean.
+  useEffect(() => {
+    if (!profile || (!saved && !error)) return;
+    const timer = setTimeout(() => {
+      setSaved("");
+      setError("");
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [saved, error, profile]);
 
   const plan = useMemo(() => (profile ? planTotal(profile) : 0), [profile]);
   const analysis = useMemo(() => (profile ? analyzeProfile(profile) : null), [profile]);

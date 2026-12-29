@@ -29,6 +29,14 @@ export interface QueuedCreate {
   createdAt: number;
   body: QueuedTxBody;
   tempTx: TransactionRow;
+  attempts?: number;
+  lastError?: string;
+}
+
+export interface FlushResult {
+  synced: number;
+  remaining: number;
+  lastError?: string;
 }
 
 const SNAP_PREFIX = "purch:offline:snapshot:v1:";
@@ -119,23 +127,44 @@ export function removeQueuedByTempId(uid: string, tempId: number): void {
  * first error so later entries are not reordered relative to it. Returns how
  * many synced and how many (if any) remain queued.
  */
-const flushing = new Map<string, Promise<{ synced: number; remaining: number }>>();
+function syncErrorMessage(e: unknown): string {
+  const raw = String((e as { message?: unknown } | null)?.message || e || "").trim();
+  if (raw === "AUTH_REQUIRED" || /failed: 401\b/.test(raw)) {
+    return "Session expired. Sign out and sign in again to sync.";
+  }
+  if (/abort|failed to fetch|load failed|networkerror|network request failed|timed out|timeout/i.test(raw)) {
+    return "Connection problem. It will retry automatically.";
+  }
+  return raw.replace(/^API \/api\/transactions failed: \d+:\s*/, "") || "Sync failed. Tap Retry Sync.";
+}
 
-export function flushOfflineQueue(uid: string): Promise<{ synced: number; remaining: number }> {
+function markQueueError(uid: string, queueId: string, message: string): void {
+  const next = readOfflineQueue(uid).map((q) =>
+    q.queueId === queueId ? { ...q, attempts: (q.attempts || 0) + 1, lastError: message } : q
+  );
+  writeOfflineQueue(uid, next);
+}
+
+const flushing = new Map<string, Promise<FlushResult>>();
+
+export function flushOfflineQueue(uid: string): Promise<FlushResult> {
   if (!uid || typeof navigator === "undefined" || !navigator.onLine) {
     return Promise.resolve({ synced: 0, remaining: readOfflineQueue(uid).length });
   }
   const inFlight = flushing.get(uid);
   if (inFlight) return inFlight;
-  const job = (async () => {
+  const job = (async (): Promise<FlushResult> => {
     let queue = readOfflineQueue(uid);
     if (queue.length === 0) return { synced: 0, remaining: 0 };
     let synced = 0;
+    let lastError: string | undefined;
     for (const item of [...queue]) {
       try {
         const { api } = await import("@/lib/api");
         await api.transactions.create(item.body);
-      } catch {
+      } catch (e) {
+        lastError = syncErrorMessage(e);
+        markQueueError(uid, item.queueId, lastError);
         break;
       }
       queue = readOfflineQueue(uid).filter((q) => q.queueId !== item.queueId);
@@ -148,7 +177,7 @@ export function flushOfflineQueue(uid: string): Promise<{ synced: number; remain
       }
       synced += 1;
     }
-    return { synced, remaining: readOfflineQueue(uid).length };
+    return { synced, remaining: readOfflineQueue(uid).length, lastError };
   })().finally(() => {
     flushing.delete(uid);
   });

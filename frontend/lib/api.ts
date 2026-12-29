@@ -67,6 +67,7 @@ async function authedFetch(
   init: RequestInit = {}
 ): Promise<any> {
   beginNet();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const API_URL = resolveApiUrl();
     const headers: Record<string, string> = {
@@ -83,7 +84,15 @@ async function authedFetch(
       headers["Authorization"] = `Bearer ${session.access_token}`;
     }
 
-    const res = await fetch(`${API_URL}${path}`, { ...init, headers });
+    // Bound every request so a stalled mobile connection can never wedge
+    // offline queue syncing or UI loading forever. Chat gets longer for LLM.
+    let signal = init.signal;
+    if (!signal && typeof AbortController !== "undefined") {
+      const ctrl = new AbortController();
+      timeoutId = setTimeout(() => ctrl.abort(), path === "/api/chat" ? 90000 : 30000);
+      signal = ctrl.signal;
+    }
+    const res = await fetch(`${API_URL}${path}`, { ...init, headers, ...(signal ? { signal } : {}) });
     // Any HTTP answer (even a 4xx) proves the Render instance is awake.
     markServerAwake();
     if (res.status === 401) {
@@ -101,6 +110,7 @@ async function authedFetch(
     }
     return res.json();
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     endNet();
   }
 }
@@ -454,14 +464,23 @@ export const api = {
   },
   profile: {
     get: () => cachedJson("profile", () => retryFetch<ProfileResponse>("/api/profile")),
-    save: (data: Profile, onboarding_complete?: boolean) =>
-      after(
-        retryFetch<{ ok: boolean; onboarding_complete: boolean }>("/api/profile", {
-          method: "PUT",
-          body: JSON.stringify({ data, ...(onboarding_complete === undefined ? {} : { onboarding_complete }) }),
-        }),
-        "profile", "analytics"
-      ),
+    save: async (data: Profile, onboarding_complete?: boolean) => {
+      const res = await retryFetch<{ ok: boolean; onboarding_complete: boolean }>("/api/profile", {
+        method: "PUT",
+        body: JSON.stringify({ data, ...(onboarding_complete === undefined ? {} : { onboarding_complete }) }),
+      });
+      // Write-through cache: keep Home/Plan/Settings instant after saving.
+      // Only the profile changed (transaction analytics did not), so keep
+      // analytics cached too. Bump epoch so stale in-flight reads can't win.
+      invalidateRead("profile");
+      const cachedProfile: ProfileResponse = {
+        profile: data,
+        onboarding_complete: Boolean(res?.onboarding_complete ?? onboarding_complete ?? true),
+        exists: true,
+      };
+      readCache.set("profile", { at: Date.now(), data: cachedProfile });
+      return res;
+    },
   },
   tone: {
     get: () => retryFetch<ToneResponse>("/api/tone"),

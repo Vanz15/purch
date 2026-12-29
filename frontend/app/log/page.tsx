@@ -105,6 +105,8 @@ export default function LogPage() {
   const [loading, setLoading] = useState(true);
   const [logLoaded, setLogLoaded] = useState(false);
   const [error, setError] = useState("");
+  const [syncError, setSyncError] = useState("");
+  const [syncing, setSyncing] = useState(false);
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<TransactionRow | null>(null);
@@ -265,8 +267,14 @@ export default function LogPage() {
       setLoading(false);
       // Background: replay offline queue (if any), then load fresh entries.
       (async () => {
+        let flushRes = null;
         if (readOfflineQueue(userId).length > 0) {
-          await flushOfflineQueue(userId);
+          flushRes = await flushOfflineQueue(userId);
+        }
+        if (flushRes && flushRes.remaining > 0) {
+          setSyncError(flushRes.lastError || "Pending entry not synced yet.");
+        } else {
+          setSyncError("");
         }
         await refresh();
       })()
@@ -303,6 +311,13 @@ export default function LogPage() {
     if (auth.ready) load();
   }, [auth.ready, load]);
 
+  // Page-level action notes fade out after 5 seconds (sync banner has its own).
+  useEffect(() => {
+    if (!error || !profile) return;
+    const timer = setTimeout(() => setError(""), 5000);
+    return () => clearTimeout(timer);
+  }, [error, profile]);
+
   // Mobile dock + while already on Log: open the Add sheet directly.
   useEffect(() => {
     if (!auth.ready || loading) return;
@@ -315,7 +330,16 @@ export default function LogPage() {
   // Offline → online only: replay the queue + refresh quietly (no skeleton).
   useEffect(() => {
     const onSync = () => {
+      setSyncError("");
       if (navigator.onLine) refresh().catch(() => {});
+    };
+    const onSyncStatus = (e: Event) => {
+      const detail = (e as CustomEvent<{ remaining?: number; lastError?: string }>).detail || {};
+      if ((detail.remaining || 0) > 0) {
+        setSyncError(detail.lastError || "Pending entry not synced yet.");
+      } else {
+        setSyncError("");
+      }
     };
     const onBackOnline = () => {
       if (typeof navigator === "undefined" || !navigator.onLine) return;
@@ -325,7 +349,9 @@ export default function LogPage() {
       }
       void (async () => {
         try {
-          if (readOfflineQueue(userId).length > 0) await flushOfflineQueue(userId);
+          let flushRes = null;
+          if (readOfflineQueue(userId).length > 0) flushRes = await flushOfflineQueue(userId);
+          setSyncError(flushRes && flushRes.remaining > 0 ? flushRes.lastError || "Pending entry not synced yet." : "");
           await refresh();
           setError("");
         } catch (e: any) {
@@ -334,9 +360,11 @@ export default function LogPage() {
       })();
     };
     window.addEventListener("purch:offline-sync", onSync);
+    window.addEventListener("purch:offline-sync-status", onSyncStatus);
     window.addEventListener("online", onBackOnline);
     return () => {
       window.removeEventListener("purch:offline-sync", onSync);
+      window.removeEventListener("purch:offline-sync-status", onSyncStatus);
       window.removeEventListener("online", onBackOnline);
     };
   }, [load, profile, refresh, userId]);
@@ -349,6 +377,7 @@ export default function LogPage() {
     if (tx.pending) {
       if (window.confirm(`"${tx.item}" hasn't synced yet. Discard this offline entry?`)) {
         removeQueuedByTempId(userId, Number(tx.transaction_id));
+        setSyncError("");
         setTxs((prev) => prev.filter((x) => x.transaction_id !== tx.transaction_id));
       }
       return;
@@ -583,6 +612,7 @@ export default function LogPage() {
       };
       queueOfflineCreate(userId, createBody, tempTx);
       if (profile) writeOfflineSnapshot(userId, { profile });
+      setSyncError("");
       setTxs((prev) => [tempTx, ...prev]);
       setSheetOpen(false);
       return;
@@ -638,6 +668,28 @@ export default function LogPage() {
     }
   }
 
+  async function retrySync() {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setSyncError("You're offline. Pending entries sync when you're back online.");
+      return;
+    }
+    setSyncing(true);
+    setSyncError("");
+    try {
+      const res = await flushOfflineQueue(userId);
+      await refresh();
+      if (res.remaining > 0) {
+        setSyncError(res.lastError || "Still pending. Check your connection and try again.");
+      }
+    } catch (e: any) {
+      setSyncError(friendlyApiError(e, "Could not sync pending entries."));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const pendingCount = txs.filter((t) => t.pending).length;
+
   if (!auth.ready || loading) {
     return (
       <PageShell active="/log">
@@ -673,6 +725,31 @@ export default function LogPage() {
         </div>
 
         {error && <div className="mt-5 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] leading-relaxed text-[#dc2626]">{error}</div>}
+
+        {pendingCount > 0 && (
+          <div className="mt-4 flex items-start justify-between gap-3 rounded-2xl bg-[#fff8ec] px-3.5 py-3 text-[12.5px] leading-relaxed text-[#92400e]">
+            <div className="min-w-0">
+              <div className="font-semibold">
+                {pendingCount} {pendingCount === 1 ? "entry is" : "entries are"} waiting to sync
+              </div>
+              <div className="mt-0.5">
+                {!online
+                  ? "You're offline. Saved on this device and will sync when you're back online."
+                  : syncError || "Syncing automatically…"}
+              </div>
+            </div>
+            {online && (
+              <button
+                type="button"
+                onClick={() => { void retrySync(); }}
+                disabled={syncing}
+                className="shrink-0 rounded-full bg-[#181925] px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-40"
+              >
+                {syncing ? "Syncing…" : "Retry Sync"}
+              </button>
+            )}
+          </div>
+        )}
 
         {!logLoaded ? (
           <div className="mt-6 flex flex-col gap-5" aria-label="Loading transactions">

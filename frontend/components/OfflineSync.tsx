@@ -31,6 +31,8 @@ export function OfflineSync() {
         if (!alive) return;
         if (res.synced > 0) {
           window.dispatchEvent(new CustomEvent("purch:offline-sync", { detail: res }));
+        } else if (res.remaining > 0) {
+          window.dispatchEvent(new CustomEvent("purch:offline-sync-status", { detail: res }));
         }
       } finally {
         busy.current = false;

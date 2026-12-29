@@ -45,24 +45,23 @@ export function ReminderTimesEditor({
       ) : (
         <div className="flex flex-col gap-2">
           {times.map((time, index) => (
-            <div key={index} className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
-                <input
-                  className="m-input"
-                  type="time"
-                  step={300}
-                  value={time}
-                  disabled={disabled}
-                  aria-label={`Reminder ${index + 1} time`}
-                  onChange={(e) => updateTime(index, e.target.value)}
-                />
-              </div>
+            <div key={index} className="relative w-full min-w-0">
+              <input
+                className="m-input block w-full min-w-0"
+                style={{ boxSizing: "border-box", paddingRight: 52 }}
+                type="time"
+                step={300}
+                value={time}
+                disabled={disabled}
+                aria-label={`Reminder ${index + 1} time`}
+                onChange={(e) => updateTime(index, e.target.value)}
+              />
               <button
                 type="button"
                 onClick={() => removeTime(index)}
                 disabled={disabled}
                 aria-label={`Remove reminder ${index + 1}`}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#f0f0f3] text-[#5f5f6e] disabled:opacity-40"
+                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-[#f0f0f3] text-[#5f5f6e] disabled:opacity-40"
               >
                 <X size={16} aria-hidden="true" />
               </button>
