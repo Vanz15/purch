@@ -99,6 +99,7 @@ export default function LogPage() {
   const online = useOnline();
   const userId = auth.userId;
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [budgetCats, setBudgetCats] = useState<string[]>([]);
   const [txs, setTxs] = useState<TransactionRow[]>([]);
   const [wallets, setWallets] = useState<WalletRow[]>([]);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
@@ -135,8 +136,14 @@ export default function LogPage() {
       base.push({ name, kind: ck, monthly_limit: 0 });
       seen.add(name.toLowerCase());
     }
+    for (const raw of budgetCats) {
+      const name = String(raw || "").trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      base.push({ name, kind: "need", monthly_limit: 0 });
+      seen.add(name.toLowerCase());
+    }
     return base.length ? base : [FALLBACK_CAT];
-  }, [profile]);
+  }, [profile, budgetCats]);
   const activeWallets = useMemo(() => wallets.filter((w) => !w.is_archived), [wallets]);
 
   // Wallet name → card colour, matching the Accounts stack. A transaction's
@@ -273,6 +280,19 @@ export default function LogPage() {
       const p = normalizeProfile(res.profile);
       setProfile(p);
       writeOfflineSnapshot(userId, { profile: p });
+      // Include every monthly category even if it exists only in budgets.
+      api.budgets
+        .list()
+        .then((rows: any) => {
+          const list = Array.isArray(rows) ? rows : rows?.budgets || [];
+          setBudgetCats(
+            list
+              .filter((b: any) => !b?.period || b.period === "monthly")
+              .map((b: any) => String(b?.category || "").trim())
+              .filter(Boolean)
+          );
+        })
+        .catch(() => {});
       // Open the Add sheet as soon as the profile is ready — never wait for
       // transactions/wallets just to show the form.
       if (wantsAddFromUrl()) {

@@ -365,6 +365,38 @@ async def save_profile(body: ProfileSave, user_id: str = Depends(get_current_use
                 ),
                 {"uid": user_id, "data": json.dumps(clean), "flag": flag, "set_flag": set_flag},
             ).first()
+            # Keep the budgets table in lockstep with monthly categories so
+            # manual Log categories and budget alerts use the same limits.
+            cat_names = {c["name"] for c in clean["categories"]}
+            existing_budgets = conn.execute(
+                text("SELECT id, category FROM budgets WHERE user_id = :uid AND period = 'monthly'"),
+                {"uid": user_id},
+            ).all()
+            for bid, bcat in existing_budgets:
+                if str(bcat) not in cat_names:
+                    conn.execute(
+                        text("DELETE FROM budgets WHERE id = :id AND user_id = :uid"),
+                        {"id": int(bid), "uid": user_id},
+                    )
+            for cat in clean["categories"]:
+                limit = float(cat["monthly_limit"] or 0)
+                if limit > 0:
+                    conn.execute(
+                        text(
+                            "INSERT INTO budgets (user_id, category, limit_amount, period) "
+                            "VALUES (:uid, :cat, :amt, 'monthly') "
+                            "ON CONFLICT (user_id, category, period) "
+                            "DO UPDATE SET limit_amount = EXCLUDED.limit_amount"
+                        ),
+                        {"uid": user_id, "cat": cat["name"], "amt": limit},
+                    )
+                else:
+                    conn.execute(
+                        text(
+                            "DELETE FROM budgets WHERE user_id = :uid AND category = :cat AND period = 'monthly'"
+                        ),
+                        {"uid": user_id, "cat": cat["name"]},
+                    )
     except Exception as exc:
         raise _storage_error(exc)
     return {"ok": True, "onboarding_complete": bool(row[0]) if row else flag}

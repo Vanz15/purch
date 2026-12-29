@@ -386,3 +386,9 @@
 - Tithes & Offering not in Log categories: manual Log categories now merge profile.categories with commitments (giving -> Giving kind, debt/bill -> Need). Backend resolve_category now also checks profile categories + commitments (so chat resolves Tithes & Offering instead of Other). Budget alert copy now says "{Category} budget at x%" / "of your ₱limit {Category} budget" so budget name is explicit.
 - HTML entity in chat ("Tithes &amp; Offering"): LLM extraction now html.unescapes item + category_hint; resolve_category unescapes hint/existing names. Tests added for commitment match, extraction unescape, transfer fee math/relink.
 - Backend 165 passed, 32 skipped; frontend build passes. SW purch-v14; backend v035.
+
+## 2026-12-29 — 048 Monthly categories everywhere in manual Log, budgets table sync, budget alert opens Monthly categories (v036 / SW v15)
+
+- Log now merges profile.categories + commitments + monthly budgets categories, so every monthly category is selectable when adding a transaction (so budget spending updates). Plan adding/editing/removing monthly categories now syncs budgets table in profile.save (upsert limits, delete removed/zero limit rows) so push budget alerts and analytics budgets match Plan.
+- Budget alert notification url changed to /plan#monthly-categories; Plan section has id="monthly-categories" + hash scroll effect; notification click lands on Monthly categories budget section.
+- Backend 165 passed, 32 skipped; frontend build passes. Backend v036, SW purch-v15.

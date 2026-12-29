@@ -389,7 +389,7 @@ def notify_budget_alert(user_id: str, category: str) -> dict:
         left = max(0.0, limit - spent)
         title = f"Budget Alert: {category} budget at {round(spent / limit * 100)}%"
         body = f"You've used ₱{spent:,.2f} of your ₱{limit:,.2f} {category} budget — ₱{left:,.2f} left this month."
-    result = notify_user(user_id, title, body, url="/home", tag=f"budget-{category}-{threshold}")
+    result = notify_user(user_id, title, body, url="/plan#monthly-categories", tag=f"budget-{category}-{threshold}")
     result["threshold"] = threshold
     return result
 

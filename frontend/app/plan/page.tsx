@@ -86,6 +86,16 @@ export default function PlanPage() {
     return () => clearTimeout(timer);
   }, [saved, error, profile]);
 
+  // Budget alert notifications open /plan#monthly-categories.
+  useEffect(() => {
+    if (!profile || typeof window === "undefined") return;
+    if (window.location.hash !== "#monthly-categories") return;
+    const timer = window.setTimeout(() => {
+      document.getElementById("monthly-categories")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [profile]);
+
   const plan = useMemo(() => (profile ? planTotal(profile) : 0), [profile]);
   const analysis = useMemo(() => (profile ? analyzeProfile(profile) : null), [profile]);
   const capError = useMemo(() => (profile ? planCapError(profile, profile.categories) : null), [profile]);
@@ -293,7 +303,7 @@ export default function PlanPage() {
           </div>
         </section>
 
-        <section className="mt-6">
+        <section id="monthly-categories" className="mt-6 scroll-mt-24">
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="m-0 text-[15px] font-semibold">Monthly categories</h2>
             <span className={capError ? "text-[12px] font-semibold text-[#c2410c]" : "text-[12px] text-[color:var(--purch-taupe)]"}>
