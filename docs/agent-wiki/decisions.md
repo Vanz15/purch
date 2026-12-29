@@ -341,3 +341,7 @@
 - fallback_reply_node now calls planner.plan_or_fallback then tools.run_plan_tools; planner step trace shows language + tools used; empty web result appends WEB LOOKUP failure note; logs assistant plan (language/tools/query count/fallback flag) and web lookup ok/empty. Normal question path no longer calls web_lookup.needs_web/resolve_query (only planner failure fallback inside plan_or_fallback). Personal snapshot is fetched only when plan.needs_personal_data is true; general/explainer/live-only questions send no snapshot to the answer model.
 - TDD: tests/test_tools.py (finance search only, personal snapshot only when requested, mixed keeps snapshot out of external queries + dedupes sources) + privacy integration test (snapshot not fetched when planner says false) + planner email/phone scrub test. Live smoke test adds Tagalog query "Magkano ang inflation ngayon sa Pilipinas?" expecting live data + Filipino/Taglish reply.
 - Backend version 029. Tests 146 passed, 30 skipped.
+
+## 2026-12-29 — 041a Phase 1 verify: enforce planner language in reply prompt (v030)
+
+- Live Tagalog smoke test first returned English on one run: planner language was not enforced in answer prompt. fallback_reply_node now appends "REPLY LANGUAGE: filipino|taglish. Answer in natural Filipino/Taglish, not plain English." to context when planner detects Filipino/Taglish. Unit test asserts it; backend version 030.

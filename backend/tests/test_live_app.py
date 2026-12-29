@@ -105,7 +105,7 @@ def test_live_tagalog_inflation_question_gets_live_data_and_filipino_reply():
     status, body = _get(url, timeout=150)
     assert status == 200
     data = json.loads(body)
-    assert int(str(data.get("version"))) >= 29
+    assert int(str(data.get("version"))) >= 30
     advice = data.get("advice_preview") or ""
     low = advice.lower()
     assert advice.strip()

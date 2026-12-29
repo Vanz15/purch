@@ -311,6 +311,12 @@ def fallback_reply_node(state: AgentState) -> AgentState:
             rec.search_started(queries)
         result = tools.run_plan_tools(state["user_id"], plan)
         context = str(result.get("context") or "")
+        if language in ("filipino", "taglish"):
+            note = (
+                f"REPLY LANGUAGE: {language}. Answer in natural Filipino/Taglish, "
+                "not plain English."
+            )
+            context = f"{context}\n\n{note}".strip() if context else note
         web_block = str(result.get("web_text") or "")
         sources = list(result.get("sources") or [])
         tools_used = list(result.get("tools_used") or [])

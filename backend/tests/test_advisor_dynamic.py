@@ -185,6 +185,7 @@ def test_fallback_node_uses_planner_queries_for_tagalog_question(monkeypatch):
     nodes.fallback_reply_node({"user_id": "alice", "message": "Magkano ang inflation ngayon sa Pilipinas?", "history": []})
     assert captured["query"] == "Philippines inflation rate today"
     assert "PHILIPPINES MACRO" in captured["live_web"]
+    assert "REPLY LANGUAGE: filipino" in captured["context"]
 
 
 def test_fallback_node_skips_web_when_planner_returns_no_queries(monkeypatch):
