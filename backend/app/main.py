@@ -29,7 +29,7 @@ if _ROOT not in sys.path:
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import analytics, chat, chats, tone, wallets, guest, transactions, budgets, profile
+from app.routers import analytics, chat, chats, tone, wallets, guest, transactions, budgets, profile, push
 from app.services import bootstrap
 
 logging.basicConfig(level=logging.INFO)
@@ -61,12 +61,18 @@ async def lifespan(app: FastAPI):
             db_backend.ensure_transaction_schema()
         except Exception as e:  # pragma: no cover - never block startup
             logger.warning(f"transaction schema check skipped: {e}")
+        try:
+            from app.services import push_notifications
+
+            push_notifications.ensure_schema()
+        except Exception as e:  # pragma: no cover - never block startup
+            logger.warning(f"push schema check skipped: {e}")
     else:
         logger.warning("Postgres not configured — SQLite fallback / degraded mode.")
     yield
 
 
-app = FastAPI(title="Purch API", version="014", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="015", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -85,6 +91,7 @@ app.include_router(guest.router)
 app.include_router(transactions.router)
 app.include_router(profile.router)
 app.include_router(budgets.router)
+app.include_router(push.router)
 
 
 @app.get("/health")

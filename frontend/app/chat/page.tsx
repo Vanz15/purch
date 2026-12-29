@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { Menu, Send, Trash2, X } from "lucide-react";
 import { api, ChatResponse, ChatUsage, ServerChatMeta, WalletRow, invalidateClientCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
+import { useOnline } from "@/lib/useOnline";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { Textarea } from "@/components/hairline/textarea";
@@ -177,6 +179,7 @@ function balanceLabel(w: WalletRow) {
 
 export default function ChatPage() {
   const auth = useAuthGuard();
+  const online = useOnline();
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeId, setActiveId] = useState("");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -230,7 +233,7 @@ export default function ChatPage() {
 
   // One-time per session: display name, wallet gate, usage meter.
   useEffect(() => {
-    if (!auth.ready || charged.current) return;
+    if (!auth.ready || charged.current || !online) return;
     charged.current = true;
     const fallback = (auth.name || "").trim().split(/\s+/)[0];
     if (fallback) setFirstName(fallback);
@@ -244,7 +247,7 @@ export default function ChatPage() {
     api.chat.usage().then((u) => {
       if (u && typeof u.used_5h === "number") setUsage(u);
     }).catch(() => {});
-  }, [auth.ready, auth.name]);
+  }, [auth.ready, auth.name, online]);
 
   useEffect(() => {
     if (!auth.ready || !loaded) return;
@@ -253,7 +256,7 @@ export default function ChatPage() {
 
   // ---- Cross-device sync: merge the account's server chats on load -------
   useEffect(() => {
-    if (!auth.ready || !loaded || !auth.userId) return;
+    if (!auth.ready || !loaded || !auth.userId || !online) return;
     let cancelled = false;
     api.chats
       .list()
@@ -297,11 +300,11 @@ export default function ChatPage() {
     return () => {
       cancelled = true;
     };
-  }, [auth.ready, auth.userId, loaded]);
+  }, [auth.ready, auth.userId, loaded, online]);
 
   // Fetch full turns when the active chat came from another device.
   useEffect(() => {
-    if (!loaded || !activeId) return;
+    if (!loaded || !activeId || !online) return;
     const target = chats.find((c) => c.id === activeId);
     if (!target || !target.needsLoad) return;
     let cancelled = false;
@@ -533,6 +536,10 @@ export default function ChatPage() {
     text: string;
     history: HistoryItem[];
   }) {
+    if (!online) {
+      setError("You're offline. AI chat is paused — manual logging in Log still works.");
+      return;
+    }
     try {
       const res = await api.chat.send({
         message: opts.text,
@@ -556,7 +563,7 @@ export default function ChatPage() {
 
   async function send(value?: string) {
     const text = (value ?? draft).trim();
-    if (!text || busyRef.current || awaitingWallet || overLimit || threadLoading) return;
+    if (!online || !text || busyRef.current || awaitingWallet || overLimit || threadLoading) return;
     const id = newId();
     const chatId = activeId;
     const history = buildHistory(turns);
@@ -579,7 +586,7 @@ export default function ChatPage() {
   // Edit-and-resend: branch this message in place, keep old branches, drop later turns.
   async function resend(turnId: string, next: string) {
     const text = next.trim();
-    if (!text || busyRef.current) return;
+    if (!online || !text || busyRef.current) return;
     const idx = turns.findIndex((t) => t.id === turnId);
     if (idx < 0) return;
     const turn = turns[idx];
@@ -627,7 +634,7 @@ export default function ChatPage() {
   }
 
   async function chooseWallet(walletId: number) {
-    if (!pendingWallet || busyRef.current || !lastTurn) return;
+    if (!online || !pendingWallet || busyRef.current || !lastTurn) return;
     const turnId = lastTurn.id;
     const versionIndex = lastTurn.active;
     const pending = pendingWallet;
@@ -652,7 +659,7 @@ export default function ChatPage() {
     );
   }
 
-  const composerDisabled = busy || awaitingWallet || overLimit || threadLoading;
+  const composerDisabled = !online || busy || awaitingWallet || overLimit || threadLoading;
   // Live mood for the header / empty-state mascot: reacts to typing, waiting,
   // errors and the ask limit. Each finished answer keeps its own mood.
   const liveMood: MascotMood = overLimit
@@ -664,13 +671,15 @@ export default function ChatPage() {
         : error
           ? "oops"
           : "idle";
-  const placeholder = threadLoading
-    ? "Loading chat from your account…"
-    : awaitingWallet
-      ? "Pick an account above to continue…"
-      : overLimit
-        ? "Ask limit reached — try again when it resets…"
-        : "Ask about your money, or log an expense…";
+  const placeholder = !online
+    ? "You're offline — AI chat is paused. Use Log for manual entries."
+    : threadLoading
+      ? "Loading chat from your account…"
+      : awaitingWallet
+        ? "Pick an account above to continue…"
+        : overLimit
+          ? "Ask limit reached — try again when it resets…"
+          : "Ask about your money, or log an expense…";
   const historyItems = chats.map((c) => ({
     id: c.id,
     title: c.title || undefined,
@@ -874,6 +883,13 @@ export default function ChatPage() {
                     </button>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {!online && (
+              <div role="status" className="mb-2 rounded-xl bg-[#fff8ec] px-3 py-2 text-[12.5px] leading-relaxed text-[#92400e]">
+                You&apos;re offline. AI chat is paused. Manual logging still works in{" "}
+                <Link href="/log" className="font-semibold underline">Log</Link> and syncs when you&apos;re back online.
               </div>
             )}
 

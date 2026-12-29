@@ -10,6 +10,18 @@ import { PageSkeleton } from "@/components/PageSkeleton";
 import { autoCheckInToday, localISODate } from "@/lib/checkin";
 import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizeProfile, num, peso } from "@/lib/profile";
 import { cardColors } from "@/components/WalletCardStack";
+import { useOnline } from "@/lib/useOnline";
+import {
+  flushOfflineQueue,
+  localTimestamp,
+  nextTempTransactionId,
+  queueOfflineCreate,
+  readOfflineQueue,
+  readOfflineSnapshot,
+  removeQueuedByTempId,
+  writeOfflineSnapshot,
+  type QueuedTxBody,
+} from "@/lib/offline";
 
 const FALLBACK_CAT: Category = { name: "Other", kind: "need", monthly_limit: 0 };
 
@@ -84,6 +96,8 @@ function clearAddParam(): void {
 export default function LogPage() {
   const router = useRouter();
   const auth = useAuthGuard();
+  const online = useOnline();
+  const userId = auth.userId;
   const [profile, setProfile] = useState<Profile | null>(null);
   const [txs, setTxs] = useState<TransactionRow[]>([]);
   const [wallets, setWallets] = useState<WalletRow[]>([]);
@@ -169,17 +183,22 @@ export default function LogPage() {
 
   const refresh = useCallback(async () => {
     const [t, w] = await Promise.all([api.transactions.list({ limit: 200 }), api.wallets.list(false)]);
-    const list = t.transactions || [];
-    setTxs(list);
-    setWallets(w.wallets || []);
+    const serverList = (t.transactions || []) as TransactionRow[];
+    // Keep any still-pending offline entries on top until the queue drains.
+    const pending = readOfflineQueue(userId).map((q) => q.tempTx);
+    const merged = [...pending, ...serverList];
+    const walletList = (w.wallets || []) as WalletRow[];
+    setTxs(merged);
+    setWallets(walletList);
     setUpdatedAt(new Date());
+    writeOfflineSnapshot(userId, { transactions: merged, wallets: walletList });
     // Logging a transaction for today keeps the daily streak alive automatically.
     const today = localISODate(new Date());
-    if (list.some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === today)) {
+    if (serverList.some((tx) => String(tx.tx_timestamp || "").slice(0, 10) === today)) {
       void autoCheckInToday();
     }
-    return list;
-  }, []);
+    return merged;
+  }, [userId]);
 
   function startAdd(list: Category[]) {
     const listCats = list.length ? list : [FALLBACK_CAT];
@@ -200,6 +219,25 @@ export default function LogPage() {
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
+    const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+    if (offlineNow) {
+      const snap = readOfflineSnapshot(userId);
+      if (snap?.profile) {
+        setProfile(snap.profile);
+        setTxs(snap.transactions || []);
+        setWallets(snap.wallets || []);
+        setUpdatedAt(new Date(snap.savedAt || Date.now()));
+      }
+      if (wantsAddFromUrl()) {
+        clearAddParam();
+        startAdd(snap?.profile?.categories || []);
+      }
+      if (!snap?.profile) {
+        setError("You're offline. Connect once to load your log — you can still add an entry and it will sync later.");
+      }
+      setLoading(false);
+      return;
+    }
     try {
       const res = await api.profile.get();
       if (!res.onboarding_complete) {
@@ -208,6 +246,7 @@ export default function LogPage() {
       }
       const p = normalizeProfile(res.profile);
       setProfile(p);
+      writeOfflineSnapshot(userId, { profile: p });
       // Open the Add sheet as soon as the profile is ready — do not wait for
       // transactions/wallets to refresh (that was the ~2s delay on +).
       if (wantsAddFromUrl()) {
@@ -215,13 +254,32 @@ export default function LogPage() {
         startAdd(p.categories || []);
       }
       setLoading(false);
-      // Load entries and wallets in the background; the sheet stays usable.
-      refresh().catch((e: any) => setError(String(e?.message || "Could not load your log.")));
+      // Background: replay offline queue (if any), then load entries/wallets.
+      (async () => {
+        if (readOfflineQueue(userId).length > 0) {
+          await flushOfflineQueue(userId);
+        }
+        await refresh();
+      })().catch((e: any) => setError(String(e?.message || "Could not load your log.")));
     } catch (e: any) {
-      setError(e?.message || "Could not load your log.");
+      // Network hiccup / server asleep: fall back to the local offline copy.
+      const snap = readOfflineSnapshot(userId);
+      if (snap?.profile) {
+        setProfile(snap.profile);
+        setTxs(snap.transactions || []);
+        setWallets(snap.wallets || []);
+        setUpdatedAt(new Date(snap.savedAt || Date.now()));
+        if (wantsAddFromUrl()) {
+          clearAddParam();
+          startAdd(snap.profile.categories || []);
+        }
+        setError("Can't reach the server. Showing saved offline data — new entries sync when you're back online.");
+      } else {
+        setError(e?.message || "Could not load your log.");
+      }
       setLoading(false);
     }
-  }, [router, refresh]);
+  }, [router, refresh, userId]);
 
   useEffect(() => {
     if (auth.ready) load();
@@ -236,11 +294,32 @@ export default function LogPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth.ready, loading, cats]);
 
+  // Sync queued offline entries + refresh when connection returns.
+  useEffect(() => {
+    const onSync = () => {
+      if (navigator.onLine) refresh().catch(() => {});
+    };
+    const onBackOnline = () => load();
+    window.addEventListener("purch:offline-sync", onSync);
+    window.addEventListener("online", onBackOnline);
+    return () => {
+      window.removeEventListener("purch:offline-sync", onSync);
+      window.removeEventListener("online", onBackOnline);
+    };
+  }, [load, refresh]);
+
   function openAdd() {
     startAdd(cats);
   }
 
   function openEdit(tx: TransactionRow) {
+    if (tx.pending) {
+      if (window.confirm(`"${tx.item}" hasn't synced yet. Discard this offline entry?`)) {
+        removeQueuedByTempId(userId, Number(tx.transaction_id));
+        setTxs((prev) => prev.filter((x) => x.transaction_id !== tx.transaction_id));
+      }
+      return;
+    }
     const t = normalizeTxType(tx.transaction_type);
     setEditing(tx);
     setTxType(t);
@@ -378,6 +457,9 @@ export default function LogPage() {
     if (!(amt > 0)) return setFormError("Enter an amount greater than zero.");
     if (txType !== "transfer" && !name) return setFormError("Add a short description.");
     if (txType !== "transfer" && !category) return setFormError("Pick a category.");
+    if (!online && editing?.transaction_id != null) {
+      return setFormError("You're offline. Editing or deleting existing entries needs a connection — you can still add a new transaction.");
+    }
 
     if (txType === "transfer") {
       if (!walletId || !toWalletId) return setFormError("Pick the account to move money from and to.");
@@ -385,8 +467,8 @@ export default function LogPage() {
       const src = formWallets.find((w) => String(w.id) === walletId);
       const dst = formWallets.find((w) => String(w.id) === toWalletId);
       // On edit the backend reverses the old transfer before checking funds;
-      // only pre-check on a new transfer where current balances are final.
-      if (!editing && src && num(src.balance) + 0.005 < amt) {
+      // only pre-check on a new online transfer where balances are final.
+      if (online && !editing && src && num(src.balance) + 0.005 < amt) {
         return setFormError(`${src.name} only has ${peso(num(src.balance), 2)}. Can't move ${peso(amt, 2)}.`);
       }
       if (!name && dst) name = `Transfer to ${dst.name}`;
@@ -419,6 +501,60 @@ export default function LogPage() {
       allocations = alloc;
     }
 
+    const createBody: QueuedTxBody =
+      txType === "transfer"
+        ? {
+            item: name,
+            amount: amt,
+            category: "Transfer",
+            transaction_type: "transfer",
+            wallet_id: Number(walletId),
+            to_wallet_id: Number(toWalletId),
+          }
+        : {
+            item: name,
+            amount: amt,
+            category,
+            transaction_type: txType,
+            wallet_id: walletId ? Number(walletId) : null,
+            splits: allocations,
+          };
+
+    // Offline manual logging: save locally now, replay through the API when
+    // the connection returns. Editing/deleting existing rows stays online-only.
+    if (!online) {
+      const tempId = nextTempTransactionId();
+      let walletLabel = "";
+      if (txType === "transfer") {
+        const from = formWallets.find((w) => String(w.id) === walletId);
+        const to = formWallets.find((w) => String(w.id) === toWalletId);
+        walletLabel = `${from?.name || "From"} → ${to?.name || "To"}`;
+      } else if (allocations && allocations.length > 1) {
+        const names = allocations
+          .map((a) => wallets.find((w) => Number(w.id) === Number(a.wallet_id))?.name)
+          .filter(Boolean)
+          .join(", ");
+        walletLabel = `Split: ${names}`;
+      } else if (walletId) {
+        walletLabel = activeWallet?.name || wallets.find((w) => String(w.id) === walletId)?.name || "";
+      }
+      const tempTx: TransactionRow = {
+        transaction_id: tempId,
+        item: name,
+        amount: amt,
+        category: txType === "transfer" ? "Transfer" : category,
+        transaction_type: txType,
+        wallet: walletLabel,
+        tx_timestamp: localTimestamp(),
+        pending: true,
+      };
+      queueOfflineCreate(userId, createBody, tempTx);
+      if (profile) writeOfflineSnapshot(userId, { profile });
+      setTxs((prev) => [tempTx, ...prev]);
+      setSheetOpen(false);
+      return;
+    }
+
     setSaving(true);
     setFormError("");
     try {
@@ -440,24 +576,8 @@ export default function LogPage() {
             wallet_id: walletId ? Number(walletId) : 0,
           });
         }
-      } else if (txType === "transfer") {
-        await api.transactions.create({
-          item: name,
-          amount: amt,
-          category: "Transfer",
-          transaction_type: "transfer",
-          wallet_id: Number(walletId),
-          to_wallet_id: Number(toWalletId),
-        });
       } else {
-        await api.transactions.create({
-          item: name,
-          amount: amt,
-          category,
-          transaction_type: txType,
-          wallet_id: walletId ? Number(walletId) : null,
-          splits: allocations,
-        });
+        await api.transactions.create(createBody);
       }
       await refresh();
       setSheetOpen(false);
@@ -470,6 +590,7 @@ export default function LogPage() {
 
   async function remove() {
     if (!editing?.transaction_id) return;
+    if (!online) return setFormError("You're offline. Deleting entries needs a connection — tap a pending offline entry to discard it.");
     if (!window.confirm("Delete this transaction? Any linked account balance will be corrected.")) return;
     setSaving(true);
     setFormError("");
@@ -539,16 +660,30 @@ export default function LogPage() {
                     const isTransfer = t === "transfer";
                     const inflow = isInflowType(t);
                     const outflow = isOutflowType(t);
+                    const pending = !!tx.pending;
                     const prefix =
                       t === "received" ? "Income · " : t === "borrowed" ? "Borrowed · " : t === "given" ? "Given · " : t === "lent" ? "Lent · " : "";
                     const amountText = `${inflow ? "+" : outflow ? "−" : ""}${peso(tx.amount, 2)}`;
-                    const barColor = accent ?? (isTransfer ? "#c7b8ff" : "transparent");
-                    const amountClass = inflow ? "text-[#15803d]" : isTransfer ? "text-[#5b4bc4]" : "text-[color:var(--purch-ink)]";
+                    const barColor = pending ? "#d97706" : accent ?? (isTransfer ? "#c7b8ff" : "transparent");
+                    const amountClass = pending
+                      ? "text-[#92400e]"
+                      : inflow
+                        ? "text-[#15803d]"
+                        : isTransfer
+                          ? "text-[#5b4bc4]"
+                          : "text-[color:var(--purch-ink)]";
                     return (
                       <button key={tx.transaction_id ?? `${tx.item}-${tx.tx_timestamp}`} type="button" onClick={() => openEdit(tx)} className="m-row w-full bg-transparent text-left">
                         <span aria-hidden="true" className="h-8 w-[3px] shrink-0 rounded-full" style={{ background: barColor }} />
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[14px] font-medium text-[color:var(--purch-ink)]">{tx.item}</span>
+                          <span className="flex items-center gap-1.5 text-[14px] font-medium text-[color:var(--purch-ink)]">
+                            <span className="truncate">{tx.item}</span>
+                            {pending && (
+                              <span className="shrink-0 rounded-full bg-[#fef3c7] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.04em] text-[#92400e]">
+                                Pending sync
+                              </span>
+                            )}
+                          </span>
                           <span className="block truncate text-[12px] text-[color:var(--purch-taupe)]">
                             {prefix}{tx.category}
                             {tx.wallet ? (
@@ -588,6 +723,12 @@ export default function LogPage() {
             </div>
 
             <div className="mt-4 flex flex-col gap-3">
+              {!online && (
+                <div className="rounded-xl bg-[#fff8ec] px-3 py-2 text-[12.5px] leading-relaxed text-[#92400e]">
+                  You&apos;re offline. New entries are saved on this device and sync automatically when you&apos;re back
+                  online. AI chat is paused.
+                </div>
+              )}
               {!editing && (
                 <div>
                   <div className="mb-1.5 text-[13px] font-medium text-[color:var(--purch-muted-ink)]">Type</div>

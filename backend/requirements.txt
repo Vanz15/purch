@@ -8,6 +8,7 @@ python-jose[cryptography]
 pyjwt
 python-dotenv
 python-dateutil
+pywebpush>=2.0
 
 # LLM + agent pipeline
 groq

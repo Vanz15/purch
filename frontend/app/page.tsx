@@ -624,6 +624,7 @@ export default function LandingPage() {
                 <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                   <Link href="#features" style={{ fontSize: 14, color: V.graphite, textDecoration: "none" }}>Features</Link>
                   <Link href="#how-it-works" style={{ fontSize: 14, color: V.graphite, textDecoration: "none" }}>How it works</Link>
+                  <Link href="/install" style={{ fontSize: 14, color: V.graphite, textDecoration: "none" }}>Install app</Link>
                 </div>
               </div>
               <div>

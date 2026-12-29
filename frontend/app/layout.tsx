@@ -3,12 +3,20 @@ import "./globals.css";
 import { ToastProvider } from "@/lib/ui";
 import { LaunchScreen } from "@/components/LaunchScreen";
 import { ServerWakeOverlay } from "@/components/ServerWakeOverlay";
+import { PwaBoot } from "@/components/PwaBoot";
 
 export const metadata: Metadata = {
   title: "Purch — Personal finance, chat-first",
   description:
     "Chat-first personal finance for Filipino money habits. Log expenses, manage wallets, set category limits, keep a daily streak, and get honest advice from your Personal Assistant.",
   applicationName: "Purch",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "Purch",
+    statusBarStyle: "default",
+  },
+  formatDetection: { telephone: false },
   icons: {
     icon: [
       { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -36,6 +44,7 @@ export default function RootLayout({
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full flex flex-col" style={{ background: '#F5F5F7' }}>
         <LaunchScreen />
+        <PwaBoot />
         <ToastProvider>
           <div className="overflow-hidden md:m-3 md:rounded-[28px] md:shadow-lg" style={{ background: 'var(--purch-bg)' }}>
             {children}

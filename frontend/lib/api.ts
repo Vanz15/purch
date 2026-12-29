@@ -262,6 +262,8 @@ export interface TransactionRow {
   transaction_type?: string;
   wallet?: string;
   tx_timestamp: string;
+  /** True for an offline-created row waiting to sync. */
+  pending?: boolean;
 }
 
 export interface ToneResponse {
@@ -442,5 +444,13 @@ export const api = {
       }),
     delete: (id: number) =>
       retryFetch(`/api/budgets/${id}`, { method: "DELETE" }),
+  },
+  push: {
+    key: () => retryFetch<{ publicKey: string; supported: boolean }>("/api/push/key"),
+    subscribe: (body: { endpoint: string; keys: { p256dh: string; auth: string }; expirationTime?: number | null }) =>
+      authedFetch("/api/push/subscribe", { method: "POST", body: JSON.stringify(body) }),
+    unsubscribe: (endpoint: string) =>
+      authedFetch("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint }) }),
+    test: () => authedFetch("/api/push/test", { method: "POST" }) as Promise<{ ok: boolean; sent?: number }>,
   },
 };

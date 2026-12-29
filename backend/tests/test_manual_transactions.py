@@ -417,6 +417,31 @@ def test_relink_transfer_wallets_reverses_and_reapplies_atomically(tmp_path, mon
     assert [tuple(r) for r in rows] == [(2, 300.0), (3, -300.0)]
 
 
+def test_create_spend_schedules_budget_push(env):
+    from fastapi import BackgroundTasks
+
+    from app.services import push_notifications
+
+    bg = BackgroundTasks()
+    asyncio.run(tx.create_transaction(
+        tx.TransactionCreate(item="Lunch", amount=120, category="Food"),
+        background_tasks=bg,
+        user_id="alice",
+    ))
+    assert len(bg.tasks) == 1
+    assert bg.tasks[0].func is push_notifications.notify_budget_alert
+    assert bg.tasks[0].args == ("alice", "Food")
+
+    # Income and transfers do not trigger budget pushes.
+    bg2 = BackgroundTasks()
+    asyncio.run(tx.create_transaction(
+        tx.TransactionCreate(item="Salary", amount=500, category="Salary", transaction_type="received"),
+        background_tasks=bg2,
+        user_id="alice",
+    ))
+    assert bg2.tasks == []
+
+
 def test_ensure_transaction_schema_runs_idempotent_alters(monkeypatch):
     from app.services import db_backend
 

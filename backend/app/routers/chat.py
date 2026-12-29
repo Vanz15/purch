@@ -18,7 +18,7 @@ import logging
 import os
 import time
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.deps import get_current_user_id
@@ -464,7 +464,11 @@ class _Ctx:
 
 
 @router.post("", response_model=ChatResponse)
-async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user_id)):
+async def send_message(
+    req: ChatRequest,
+    background_tasks: BackgroundTasks = None,
+    user_id: str = Depends(get_current_user_id),
+):
     backend.bootstrap()
     backend.ensure_user(user_id)
 
@@ -752,6 +756,24 @@ async def send_message(req: ChatRequest, user_id: str = Depends(get_current_user
     )
     if not fatal_error:
         _store_reply(user_id, req.client_request_id, reply.model_dump())
+    if background_tasks is not None and not fatal_error:
+        try:
+            from app.services import push_notifications
+
+            impacted: set[str] = set()
+            candidates = list(result.get("transactions") or [])
+            if last_tx:
+                candidates.append(last_tx)
+            for tx in candidates:
+                if (
+                    str(tx.get("transaction_type") or "purchase") in ("purchase", "given", "lent")
+                    and tx.get("category")
+                ):
+                    impacted.add(str(tx["category"]))
+            for category in impacted:
+                background_tasks.add_task(push_notifications.notify_budget_alert, user_id, category)
+        except Exception:
+            pass
     # Latency diagnostics (no user content): easy to grep in Render logs.
     logger.info("chat handled in %.2fs (mood=%s, error=%s)", time.perf_counter() - started_at, mood, fatal_error)
     return reply

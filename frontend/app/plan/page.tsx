@@ -9,6 +9,8 @@ import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-balancer";
+import { PushNotificationsCard } from "@/components/PushNotificationsCard";
+import { disablePushOnSignOut } from "@/lib/push";
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
   HIGH_RISK_INVESTMENTS, INVESTMENT_OPTIONS, IncomeSource, KINDS, KIND_LABEL, Profile, analyzeProfile,
@@ -139,6 +141,7 @@ export default function PlanPage() {
   }
 
   async function signOut() {
+    await disablePushOnSignOut();
     await createClient().auth.signOut().catch(() => {});
     window.location.href = "/";
   }
@@ -366,12 +369,21 @@ export default function PlanPage() {
         <button type="button" className="m-btn mt-4" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save plan"}</button>
 
         <section className="mt-6">
+          <h2 className="m-0 mb-3 text-[15px] font-semibold">Notifications</h2>
+          <PushNotificationsCard />
+        </section>
+
+        <section className="mt-6">
           <h2 className="m-0 mb-3 text-[15px] font-semibold">Account</h2>
           <div className="m-card px-2">
             <div className="m-row">
               <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed in as</span>
               <span className="max-w-[60%] truncate text-[13px] font-medium">{auth.email}</span>
             </div>
+            <Link href="/install" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="flex-1 text-[13px] font-medium">Install app &amp; notifications</span>
+              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
+            </Link>
             <Link href="/wallets" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
               <span className="flex-1 text-[13px] font-medium">Manage accounts (wallets)</span>
               <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>

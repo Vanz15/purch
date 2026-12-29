@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
+import { OfflineSync } from "@/components/OfflineSync";
+import { disablePushOnSignOut } from "@/lib/push";
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
 // Shared class fragments matching the Purch redesign palette + type scale.
@@ -204,11 +206,11 @@ export function PageShell({
     });
   }, []);
 
-  function signOut() {
+  async function signOut() {
+    await disablePushOnSignOut();
     const supabase = createClient();
-    supabase.auth.signOut().finally(() => {
-      window.location.href = "/";
-    });
+    await supabase.auth.signOut().catch(() => {});
+    window.location.href = "/";
   }
 
   return (
@@ -295,6 +297,9 @@ export function PageShell({
                 <Link href="/plan" style={{ display: "block", padding: "8px 16px", fontSize: 13, color: "#666" }}>
                   Plan &amp; settings
                 </Link>
+                <Link href="/install" style={{ display: "block", padding: "8px 16px", fontSize: 13, color: "#666" }}>
+                  Install app
+                </Link>
                 <button
                   onClick={signOut}
                   style={{
@@ -311,6 +316,7 @@ export function PageShell({
       </header>
 
       <main className="purch-main pt-16 px-4 pb-6 sm:px-8 sm:pt-16 sm:py-8">{children}</main>
+      <OfflineSync />
       <MobileDock active={active} />
     </div>
   );

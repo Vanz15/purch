@@ -6,7 +6,7 @@ import logging
 import math
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -162,6 +162,7 @@ class TransactionCreate(BaseModel):
 @router.post("")
 async def create_transaction(
     body: TransactionCreate,
+    background_tasks: BackgroundTasks = None,
     user_id: str = Depends(get_current_user_id),
 ):
     """Manual Log entry. Mirrors chat: purchases/given/lent subtract from the
@@ -381,6 +382,13 @@ async def create_transaction(
                 detail="Could not update the account balance. Nothing was saved.",
             )
     _invalidate_analytics_cache(user_id)
+    if background_tasks is not None and tx_type in ("purchase", "given", "lent"):
+        try:
+            from app.services import push_notifications
+
+            background_tasks.add_task(push_notifications.notify_budget_alert, user_id, category)
+        except Exception:
+            pass
     return {
         "ok": True,
         "transaction_id": tx_id,
@@ -405,6 +413,7 @@ class TransactionUpdate(BaseModel):
 async def update_transaction(
     transaction_id: int,
     body: TransactionUpdate,
+    background_tasks: BackgroundTasks = None,
     user_id: str = Depends(get_current_user_id),
 ):
     """Edit a transaction's fields and/or accounts.
@@ -433,7 +442,7 @@ async def update_transaction(
         with engine.connect() as conn:
             existing = conn.execute(
                 text(
-                    f"SELECT amount, item, {wallet_expr}, {type_expr} "
+                    f"SELECT amount, item, {wallet_expr}, {type_expr}, category "
                     "FROM transactions WHERE id = :id AND user_id = :uid"
                 ),
                 {"id": transaction_id, "uid": user_id},
@@ -448,6 +457,7 @@ async def update_transaction(
     old_item = str(existing[1] or "")
     old_wallet = str(existing[2] or "")
     tx_type = str(existing[3] or "purchase")
+    old_category = str(existing[4] or "") if len(existing) > 4 else ""
     new_amount = float(body.amount) if body.amount is not None else old_amount
     amount_changed = body.amount is not None and abs(new_amount - old_amount) > 1e-9
     wallet_requested = body.wallet_id is not None or body.to_wallet_id is not None
@@ -559,6 +569,15 @@ async def update_transaction(
         raise HTTPException(status_code=500, detail="Could not update transaction.")
     if not updated:
         raise HTTPException(status_code=404, detail="Transaction not found.")
+    if background_tasks is not None and tx_type in ("purchase", "given", "lent") and (amount_changed or body.category is not None):
+        try:
+            from app.services import push_notifications
+
+            category_for_alert = str(body.category or old_category or "")
+            if category_for_alert:
+                background_tasks.add_task(push_notifications.notify_budget_alert, user_id, category_for_alert)
+        except Exception:
+            pass
     return {"ok": True, "wallet": new_wallet_label if wallet_changed else old_wallet}
 
 
