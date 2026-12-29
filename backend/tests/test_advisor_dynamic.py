@@ -286,8 +286,9 @@ def test_fallback_node_passes_web_results_or_honest_failure(monkeypatch):
 
     captured = {}
 
-    def fake_reply(message, tone, history, context=""):
+    def fake_reply(message, tone, history, context="", live_web=""):
         captured["context"] = context
+        captured["live_web"] = live_web
         return "ok"
 
     monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
@@ -297,15 +298,14 @@ def test_fallback_node_passes_web_results_or_honest_failure(monkeypatch):
 
     monkeypatch.setattr(web_lookup, "search_web", lambda msg: "- BSP: rate held at 5.25%")
     nodes.fallback_reply_node({"user_id": "alice", "message": "latest BSP rate?", "history": []})
-    assert "WEB RESULTS" in captured["context"]
-    assert "BSP: rate held at 5.25%" in captured["context"]
+    assert "BSP: rate held at 5.25%" in captured["live_web"]
     assert "SNAP" in captured["context"]
 
     monkeypatch.setattr(web_lookup, "search_web", lambda msg: "")
     nodes.fallback_reply_node({"user_id": "alice", "message": "latest BSP rate?", "history": []})
+    assert captured["live_web"] == ""
     assert "WEB LOOKUP" in captured["context"]
     assert "could not check online" in captured["context"]
-    assert "WEB RESULTS" not in captured["context"]
 
 
 def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
@@ -317,8 +317,9 @@ def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
         captured["query"] = query
         return "- Bitcoin live price line"
 
-    def fake_reply(message, tone, history=None, context=""):
+    def fake_reply(message, tone, history=None, context="", live_web=""):
         captured["context"] = context
+        captured["live_web"] = live_web
         return "ok"
 
     monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
@@ -332,5 +333,4 @@ def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
     ]
     nodes.fallback_reply_node({"user_id": "alice", "message": "yes check again", "history": history})
     assert captured["query"] == "what is the price of bitcoin right now?"
-    assert "WEB RESULTS" in captured["context"]
-    assert "Bitcoin live price line" in captured["context"]
+    assert "Bitcoin live price line" in captured["live_web"]

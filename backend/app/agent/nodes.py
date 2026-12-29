@@ -290,6 +290,7 @@ def fallback_reply_node(state: AgentState) -> AgentState:
     state["mood"] = "curious"
     tone = get_user_tone(state["user_id"])
     context = ""
+    web_block = ""
     try:
         from app.services.advisor_context import build_user_snapshot
 
@@ -303,11 +304,7 @@ def fallback_reply_node(state: AgentState) -> AgentState:
             if query:
                 web = web_lookup.search_web(query)
                 if web:
-                    context += (
-                        "\n\nWEB RESULTS (fetched just now from the internet; snippets may be incomplete "
-                        "or outdated - use only what is relevant, say you checked online, and say clearly "
-                        "if it does not settle the question):\n" + web
-                    )
+                    web_block = web
                 else:
                     context += (
                         "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
@@ -320,7 +317,11 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         context = ""
     try:
         state["response"] = generate_fallback_reply(
-            state["message"], tone, state.get("history"), context=context
+            state["message"],
+            tone,
+            state.get("history"),
+            context=context,
+            live_web=web_block,
         )
     except Exception as e:
         try:

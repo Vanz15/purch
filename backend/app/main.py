@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="023", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="024", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -143,9 +143,18 @@ async def health():
     return {"status": "ok", "postgres": bootstrap.is_postgres(), "llm": llm, "model": model}
 
 
+_ADVICE_PROBES = {
+    "what is the price of bitcoin right now": [],
+    "yes check again": [
+        {"role": "user", "content": "what is the price of bitcoin right now"},
+        {"role": "assistant", "content": "Can't check online right now."},
+    ],
+}
+
+
 @app.get("/health/web")
-async def health_web(q: str = ""):
-    """Diagnostic: check outbound connectivity to each web lookup source."""
+async def health_web(q: str = "", advise: int = 0):
+    """Diagnostic: connectivity probe, live search preview, optional advisor self-test."""
     from app.services import web_lookup
 
     def _run():
@@ -157,6 +166,16 @@ async def health_web(q: str = ""):
             result["needs_web"] = web_lookup.needs_web(query)
             result["search_len"] = len(found)
             result["search_preview"] = found[:1500]
+            if advise and query.lower() in _ADVICE_PROBES:
+                from app.agent import nodes
+
+                state = {
+                    "user_id": "__health_probe__",
+                    "message": query,
+                    "history": _ADVICE_PROBES[query.lower()],
+                }
+                reply = str(nodes.fallback_reply_node(state).get("response") or "")
+                result["advice_preview"] = reply[:1500]
         result["version"] = app.version
         return result
 

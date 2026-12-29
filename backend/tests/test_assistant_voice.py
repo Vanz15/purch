@@ -64,6 +64,26 @@ def test_advisor_prompt_embeds_snapshot_and_advice_rules(monkeypatch):
     assert "ADVISOR" in system.upper()
 
 
+def test_advisor_puts_live_web_results_in_user_message(monkeypatch):
+    fake = _FakeClient()
+    monkeypatch.setattr(tone, "get_client", lambda: fake)
+    tone.generate_fallback_reply(
+        "what is the price of bitcoin right now",
+        "neutral",
+        [],
+        context="SNAP",
+        live_web="CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): Bitcoin = $1.00; 24h +1.00%",
+    )
+    call = fake.completions.calls[-1]
+    system = call["messages"][0]["content"]
+    user_msg = call["messages"][1]["content"]
+    assert "LIVE WEB RESULTS" in system
+    assert "LIVE WEB RESULTS" in user_msg
+    assert "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com)" in user_msg
+    # Live block must come after the current message so stale history loses.
+    assert user_msg.index("what is the price of bitcoin right now") < user_msg.index("LIVE WEB RESULTS")
+
+
 def test_advisor_retries_once_when_first_reply_is_empty(monkeypatch):
     class _FlakyCompletions:
         def __init__(self):

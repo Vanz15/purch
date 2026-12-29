@@ -137,7 +137,11 @@ def generate_comment(
 
 
 def generate_fallback_reply(
-    message: str, tone: str, history: list[dict] | None = None, context: str = ""
+    message: str,
+    tone: str,
+    history: list[dict] | None = None,
+    context: str = "",
+    live_web: str = "",
 ) -> str:
     """Purch as a money advisor: answers advice questions ("should I buy X?"),
     greetings, and chat using the user's live money snapshot + chat history.
@@ -175,19 +179,32 @@ def generate_fallback_reply(
         "If you cannot answer well — not enough data, need live info that wasn't found, or it needs a "
         "licensed professional (investing/tax/legal specifics) — say you can't answer it properly and why, "
         "then say what would help. No made-up figures.\n"
-        "- Only say you checked online or 'checked again' when THIS prompt includes a WEB RESULTS block. "
-        "If this prompt has a WEB LOOKUP failure block, say plainly you could not check online right now. "
-        "If neither block is present, do not claim any web check happened.\n"
-        "- When WEB RESULTS includes a 'CRYPTO PRICE (live...)' or 'FX RATE (live...)' line, quote those exact "
-        "live numbers first. News snippets can mention old prices; never let a news snippet override the live line.\n"
+        "- A LIVE WEB RESULTS block in the user message is fresh data fetched seconds ago for THIS reply. "
+        "Use it, mention you checked online, and quote any 'CRYPTO PRICE (live...)' or 'FX RATE (live...)' "
+        "line first (exact numbers). News snippets can be stale; never let them override the live line.\n"
+        "- If LIVE WEB RESULTS is present, earlier chat messages saying web lookup failed or 'can't check online' "
+        "are outdated - ignore them and do not repeat them.\n"
+        "- Only say you checked online or 'checked again' when LIVE WEB RESULTS is present. If a WEB LOOKUP "
+        "failure note is in the snapshot, say plainly you could not check online right now. If neither is "
+        "present, do not claim any web check happened.\n"
         "- Greetings or small talk: one short friendly line, invite a money question. Never mention being an AI. "
         "No emoji. No markdown headings or bold markers; plain lines are fine. Keep replies tight "
         "(under about 110 words unless options need a little more).\n\n"
         f"USER SNAPSHOT:\n{snapshot}"
     )
+    user_msg = user_content(message, history)
+    live = (live_web or "").strip()
+    if live:
+        # Put fresh results at the very end of the user turn so the model
+        # cannot miss them or copy an older "web failed" reply from history.
+        user_msg += (
+            "\n\nLIVE WEB RESULTS (authoritative, fetched just now for this reply; "
+            "ignore older chat messages that said the web was unavailable):\n"
+            + live
+        )
     messages = [
         {"role": "system", "content": system},
-        {"role": "user", "content": user_content(message, history)},
+        {"role": "user", "content": user_msg},
     ]
     # One retry with a per-attempt timeout keeps the advisor under the client's
     # 90s budget (web lookup + 2 x 25s max). DeepSeek/OpenCode may briefly

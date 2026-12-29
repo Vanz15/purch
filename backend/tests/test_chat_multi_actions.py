@@ -298,8 +298,8 @@ def test_advice_action_uses_snapshot_and_history(chat_env, monkeypatch):
     ])
     captured = {}
 
-    def fake_reply(message, tone, history=None, context=""):
-        captured.update(message=message, history=history or [], context=context)
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured.update(message=message, history=history or [], context=context, live_web=live_web)
         return "Pros: nice camera.\nCons: 50k hits your savings.\nVerdict: Wait."
 
     monkeypatch.setattr(chat_env["nodes"], "generate_fallback_reply", fake_reply)
