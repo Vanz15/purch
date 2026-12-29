@@ -1,0 +1,27 @@
+name: Deploy Render API
+
+# Auto-deploy the Render backend after pushes that touch backend code or DB
+# migrations. Vercel deploys the frontend separately.
+on:
+  push:
+    branches:
+      - vercel-migration
+    paths:
+      - "backend/**"
+      - "docs/migrations/**"
+      - ".github/workflows/render-deploy.yml"
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "RENDER_DEPLOY_HOOK_URL secret is not set" >&2
+            exit 1
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"

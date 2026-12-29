@@ -310,3 +310,9 @@
 - Activity trace + streaming: new services/activity.py TraceRecorder in contextvar (steps, queries, sources, status, started_at, duration_ms, search_status). graph.run_agent sets intent step; fallback node sets snapshot/search/answer steps. ChatResponse adds sources + trace. New POST /api/chat/stream returns NDJSON: trace snapshots while worker thread runs send_message, then final answer or error. Existing /api/chat still works and includes trace/sources. Chat history turns JSON persist them automatically.
 - Frontend: installed Hairline thinking-trace + web-research components (components/hairline) and keyframes (ui-sheen, ui-fade-up, ui-breathe, ui-drop-in). lib/api has ChatSource/ChatTrace types and streamChat NDJSON client with auth, 90s timeout, one transient retry. Chat page streams /api/chat/stream; live trace only appears after 900ms (fast replies bypass), final trace shown only if duration_ms >= 900 or error; answers render folded ThinkingTrace + WebResearch and clickable Sources chips. SW bumped purch-v8. Frontend build passes; backend 128 passed, 25 skipped.
 - Deploy: Vercel frontend + Render backend v026. Verify /health/web?q=... for sources and test chat streaming in app.
+
+## 2026-12-29 — 038 Render auto-deploy via deploy hook (GitHub Actions + local .env)
+
+- Render deploy hook URL stored locally in gitignored backend/.env as RENDER_DEPLOY_HOOK_URL and in GitHub Actions repo secret RENDER_DEPLOY_HOOK_URL (never committed/printed).
+- Added .github/workflows/render-deploy.yml: on push to vercel-migration touching backend/**, docs/migrations/** or the workflow itself (plus workflow_dispatch), POSTs the hook to trigger a Render deploy. Frontend-only pushes skip Render; Vercel still auto-deploys frontend.
+- Pushing the workflow triggers the first auto-deploy of backend v026 (finance data sources + chat stream trace).
