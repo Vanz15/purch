@@ -7,9 +7,11 @@ on:
     branches:
       - vercel-migration
     paths:
-      - "backend/**"
+      - "backend/app/**"
+      - "backend/requirements.txt"
+      - "backend/Procfile"
+      - "backend/runtime.txt"
       - "docs/migrations/**"
-      - ".github/workflows/render-deploy.yml"
   workflow_dispatch: {}
 
 jobs:

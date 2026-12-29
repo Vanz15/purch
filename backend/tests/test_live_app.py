@@ -8,6 +8,7 @@ import json
 import os
 import re
 import ssl
+import time
 import urllib.parse
 import urllib.request
 
@@ -26,7 +27,7 @@ EXACT_Q = (
 )
 
 
-def _get(url: str, timeout: float = 120) -> tuple[int, str]:
+def _get(url: str, timeout: float = 120, attempts: int = 3) -> tuple[int, str]:
     try:
         import certifi
 
@@ -34,8 +35,19 @@ def _get(url: str, timeout: float = 120) -> tuple[int, str]:
     except Exception:
         ctx = ssl.create_default_context()
     req = urllib.request.Request(url, headers={"User-Agent": "PurchLiveTest/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-        return resp.status, resp.read().decode("utf-8", "replace")
+    last: Exception | None = None
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                return resp.status, resp.read().decode("utf-8", "replace")
+        except Exception as exc:
+            last = exc
+            code = getattr(exc, "code", None)
+            # Render returns a short 502/503/504 while an instance restarts.
+            if i == attempts - 1 or (code is not None and code not in (502, 503, 504)):
+                raise
+            time.sleep(3 * (i + 1))
+    raise last or RuntimeError("request failed")
 
 
 def test_live_backend_version_and_stream_route():

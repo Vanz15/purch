@@ -323,3 +323,8 @@
 - "what is inflation now in Philippines" got no lookup because _TRIGGER missed bare inflation/now/philippines and BSP keywords. Added inflation bare (explainer skip keeps "what is inflation?" false), bsp/bangko sentral/policy rate to triggers; live cues now include now/philippines/bsp/policy rate; BSP official link added for inflation queries. World Bank macro + PSA/BSP/news sources now returned.
 - Chat scroll jumped down on its own: scroll effect ran smooth scrollTo on every liveTrace/traceReady update. Replaced with stick-to-bottom ref (onScroll near-bottom check), instant scrollTop only on turns/error/loaded, no smooth scrolling; send/resend set stick true. SW bumped purch-v9.
 - Added opt-in live smoke tests backend/tests/test_live_app.py (run with PURCH_LIVE_TESTS=1; skipped by default): checks prod version/stream route, exact mixed bitcoin question returns live CRYPTO PRICE + quoted number + sources, inflation question returns World Bank/PSA/BSP sources, frontend chat page 200. /health/web advise allowlist includes both exact queries. Backend version 027. Tests: 133 passed, 29 skipped; frontend build passes.
+
+## 2026-12-29 — 039a Live smoke tests green
+
+- Added retry in opt-in live smoke test for transient Render 502/503/504 during instance restarts. Workflow path filter narrowed to backend/app/**, requirements/Procfile/runtime, docs/migrations/** so test-only/docs pushes do not rebuild Render.
+- Ran PURCH_LIVE_TESTS=1 pytest tests/test_live_app.py -q against production: 4 passed (v027 live, exact mixed Bitcoin question returned live CoinPaprika price + quoted it + sources, inflation question returned World Bank/PSA/BSP sources, frontend chat page 200).
