@@ -182,6 +182,13 @@ async function streamChat(
       });
       markServerAwake();
       if (res.status === 401) throw new Error("AUTH_REQUIRED");
+      // Older backend without /api/chat/stream: fall back to the classic endpoint.
+      if (res.status === 404 || res.status === 405) {
+        return await retryFetch<ChatResponse>("/api/chat", {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      }
       if (!res.ok) {
         let detail = "";
         try {
