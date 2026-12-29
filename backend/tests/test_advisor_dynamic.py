@@ -149,6 +149,122 @@ def test_long_mixed_bitcoin_question_returns_live_crypto_line_and_source(monkeyp
     assert bundle["sources"][0]["url"] == "https://www.coingecko.com/"
 
 
+def test_fallback_node_uses_planner_queries_for_tagalog_question(monkeypatch):
+    import agent.nodes as nodes
+    import agent.planner as planner
+
+    captured = {}
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
+    monkeypatch.setattr(
+        planner,
+        "plan_or_fallback",
+        lambda message, history=None: {
+            "language": "filipino",
+            "needs_personal_data": False,
+            "search_queries": ["Philippines inflation rate today"],
+            "fallback": False,
+        },
+    )
+
+    def fake_search(query):
+        captured["query"] = query
+        return {
+            "text": "PHILIPPINES MACRO (World Bank, latest available): inflation 2025: 1.66%",
+            "sources": [{"title": "World Bank", "url": "https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=PH"}],
+        }
+
+    monkeypatch.setattr(web_lookup, "search_web_bundle", fake_search)
+
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured["live_web"] = live_web
+        captured["context"] = context
+        return "ok"
+
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    nodes.fallback_reply_node({"user_id": "alice", "message": "Magkano ang inflation ngayon sa Pilipinas?", "history": []})
+    assert captured["query"] == "Philippines inflation rate today"
+    assert "PHILIPPINES MACRO" in captured["live_web"]
+
+
+def test_fallback_node_skips_web_when_planner_returns_no_queries(monkeypatch):
+    import agent.nodes as nodes
+    import agent.planner as planner
+
+    captured = {}
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
+    monkeypatch.setattr(
+        planner,
+        "plan_or_fallback",
+        lambda message, history=None: {
+            "language": "english",
+            "needs_personal_data": False,
+            "search_queries": [],
+            "fallback": False,
+        },
+    )
+    monkeypatch.setattr(
+        web_lookup,
+        "search_web_bundle",
+        lambda q: (_ for _ in ()).throw(AssertionError("search should not run")),
+    )
+
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured["live_web"] = live_web
+        captured["context"] = context
+        return "ok"
+
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    nodes.fallback_reply_node({"user_id": "alice", "message": "Explain how bitcoin works", "history": []})
+    assert captured["live_web"] == ""
+    assert "SNAP" in captured["context"]
+    assert "WEB LOOKUP" not in captured["context"]
+
+
+def test_fallback_node_runs_multiple_planner_queries_and_merges(monkeypatch):
+    import agent.nodes as nodes
+    import agent.planner as planner
+
+    captured = {"queries": []}
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
+    monkeypatch.setattr(
+        planner,
+        "plan_or_fallback",
+        lambda message, history=None: {
+            "language": "taglish",
+            "needs_personal_data": True,
+            "search_queries": ["bitcoin price today", "bitcoin news"],
+            "fallback": False,
+        },
+    )
+
+    def fake_search(query):
+        captured["queries"].append(query)
+        if "price" in query:
+            return {
+                "text": "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): Bitcoin = $49,000.00",
+                "sources": [{"title": "CoinPaprika", "url": "https://coinpaprika.com/"}],
+            }
+        return {
+            "text": "- Bitcoin news item",
+            "sources": [{"title": "News", "url": "https://news.example/btc"}],
+        }
+
+    monkeypatch.setattr(web_lookup, "search_web_bundle", fake_search)
+
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured["live_web"] = live_web
+        return "ok"
+
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    nodes.fallback_reply_node({"user_id": "alice", "message": "Ok ba mag-invest sa bitcoin ngayon?", "history": []})
+    assert captured["queries"] == ["bitcoin price today", "bitcoin news"]
+    assert "CRYPTO PRICE (live" in captured["live_web"]
+    assert "Bitcoin news item" in captured["live_web"]
+
+
 def test_fallback_node_passes_live_result_for_mixed_bitcoin_question(monkeypatch):
     import agent.nodes as nodes
 

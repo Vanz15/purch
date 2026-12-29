@@ -164,6 +164,7 @@ def generate_fallback_reply(
         "HOW TO ANSWER:\n"
         "- Be direct and straight to the point: first line = the answer or action. Then only key numbers "
         "and reasons. No filler, no restating the question, no long preamble.\n"
+        "- Reply in the same language the user used (English, Filipino/Tagalog, or Taglish).\n"
         "- Treat the USER SNAPSHOT as live ground truth about this user and the recent conversation as "
         "memory. Quote only numbers that appear there. Never invent balances, income, limits, or trends. "
         "If a number is missing, say what you don't have.\n"

@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="027", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="028", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -175,7 +175,7 @@ async def health_web(q: str = "", advise: int = 0):
             result["search_preview"] = found[:1500]
             result["sources_preview"] = bundle["sources"]
             if advise and query.lower() in _ADVICE_PROBES:
-                from app.agent import nodes
+                from agent import nodes
 
                 state = {
                     "user_id": "__health_probe__",

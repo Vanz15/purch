@@ -299,28 +299,62 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         context = build_user_snapshot(state["user_id"])
         activity.step("snapshot", "Checked your money snapshot", "wallets, budgets, rules", "done")
         try:
+            from agent import planner
             from app.services import web_lookup
 
-            # Resolve follow-ups ("yes check again") to the earlier live
-            # question so a lookup actually runs again.
-            query = web_lookup.resolve_query(state["message"], state.get("history"))
-            if query:
+            # The model decides language, personal-data need, and search queries
+            # from meaning (English/Tagalog/Taglish), not keyword rules.
+            plan = planner.plan_or_fallback(state["message"], state.get("history"))
+            queries = list(plan.get("search_queries") or [])
+            tools_summary = ", ".join(queries) if queries else "no web"
+            activity.step(
+                "plan",
+                "Planned response",
+                f"{plan.get('language', 'english')} · {tools_summary}"[:90],
+                "done",
+            )
+            if queries:
                 rec = activity.get()
                 if rec is not None:
-                    rec.search_started(query)
-                bundle = web_lookup.search_web_bundle(query)
-                web = str(bundle.get("text") or "")
-                sources = list(bundle.get("sources") or [])
+                    rec.search_started(queries)
+                texts: list[str] = []
+                sources: list[dict] = []
+                seen_urls: set[str] = set()
+                for query in queries[:2]:
+                    try:
+                        bundle = web_lookup.search_web_bundle(query)
+                    except Exception as exc:
+                        logger.warning(
+                            "web lookup query failed: %r: %s: %s",
+                            query[:120],
+                            type(exc).__name__,
+                            exc,
+                        )
+                        continue
+                    text = str(bundle.get("text") or "")
+                    if text:
+                        texts.append(text)
+                    for src in bundle.get("sources") or []:
+                        url = str((src or {}).get("url") or "")
+                        if url and url not in seen_urls:
+                            seen_urls.add(url)
+                            sources.append(src)
+                web = "\n".join(texts)
                 activity.add_sources(sources)
                 if web:
                     if rec is not None:
                         rec.search_done("done", f"{len(sources)} sources" if sources else "live lookup")
                     web_block = web
-                    logger.info("advisor web lookup ok: query=%r chars=%d", query[:120], len(web))
+                    logger.info(
+                        "advisor web lookup ok: queries=%r chars=%d sources=%d",
+                        queries[:2],
+                        len(web),
+                        len(sources),
+                    )
                 else:
                     if rec is not None:
                         rec.search_done("done", "no results")
-                    logger.warning("advisor web lookup empty: query=%r", query[:120])
+                    logger.warning("advisor web lookup empty: queries=%r", queries[:2])
                     context += (
                         "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
                         "current/live facts, say plainly you could not check online right now and why you "

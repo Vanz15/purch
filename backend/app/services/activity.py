@@ -77,12 +77,14 @@ class TraceRecorder:
                 existing["href"] = href
         self._publish()
 
-    def search_started(self, query: str) -> None:
+    def search_started(self, queries: str | list[str]) -> None:
+        items = [queries] if isinstance(queries, str) else [str(q) for q in (queries or []) if str(q).strip()]
         with self._lock:
-            if query and query not in self.queries:
-                self.queries.append(query)
+            for query in items:
+                if query and query not in self.queries:
+                    self.queries.append(query)
             self.search_status = "searching"
-        self.step("web", "Searching the web", query[:90], "running")
+        self.step("web", "Searching the web", " · ".join(items)[:90], "running")
 
     def add_sources(self, sources: list[dict] | None) -> None:
         with self._lock:
