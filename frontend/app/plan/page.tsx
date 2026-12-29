@@ -1,11 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, friendlyApiError, peekCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
-import { signOutPurch } from "@/lib/signout";
+import { ProfileMenu } from "@/components/ProfileMenu";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-balancer";
@@ -153,10 +152,6 @@ export default function PlanPage() {
     }
   }
 
-  async function signOut() {
-    await signOutPurch();
-  }
-
   if (!auth.ready || loading) {
     return (
       <PageShell active="/plan">
@@ -188,7 +183,13 @@ export default function PlanPage() {
   return (
     <PageShell active="/plan">
       <div className="m-page">
-        <div className="pt-2">
+        <header className="flex items-center justify-between pb-1 pt-2">
+          <ProfileMenu />
+          <span className="text-[13px] font-medium text-[#63636f]">
+            {new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" })}
+          </span>
+        </header>
+        <div className="mt-6">
           <div className="text-[12px] font-medium uppercase tracking-[0.1em] text-[color:var(--purch-taupe)]">Your numbers</div>
           <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Plan</h1>
           <p className="mt-2 text-[13px] leading-relaxed text-[color:var(--purch-muted-ink)]">Edit anything here — Home reads from this plan.</p>
@@ -378,33 +379,6 @@ export default function PlanPage() {
         {saved && <div className="mt-4 rounded-xl bg-[#eaf7ee] px-3 py-2 text-[13px] text-[#166534]">{saved}</div>}
 
         <button type="button" className="m-btn mt-4" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save plan"}</button>
-
-        <section className="mt-6">
-          <h2 className="m-0 mb-3 text-[15px] font-semibold">Account</h2>
-          <div className="m-card px-2">
-            <div className="m-row">
-              <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed In As</span>
-              <span className="max-w-[60%] truncate text-[13px] font-medium">{auth.email}</span>
-            </div>
-            <Link href="/settings" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Settings, Reminders &amp; Notifications</span>
-              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
-            </Link>
-            <Link href="/install" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Install App</span>
-              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
-            </Link>
-            <Link href="/wallets" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Manage accounts (wallets)</span>
-              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
-            </Link>
-            <Link href="/onboarding" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Redo setup questions</span>
-              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
-            </Link>
-            <button type="button" onClick={signOut} className="m-row w-full bg-transparent text-left text-[13px] font-medium text-[#c2410c]">Sign out</button>
-          </div>
-        </section>
 
         <p className="mt-5 text-[11px] leading-relaxed text-[color:var(--purch-taupe)]">
           Purch is a personal budgeting tool, not a licensed financial adviser. Balances and totals come from your saved records.

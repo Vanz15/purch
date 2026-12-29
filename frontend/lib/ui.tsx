@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
 import { OfflineSync } from "@/components/OfflineSync";
@@ -164,6 +165,7 @@ export function PageShell({
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const [identity, setIdentity] = useState<{ label: string; email: string; detail: string }>({
     label: "",
@@ -189,6 +191,12 @@ export function PageShell({
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
       setSidebarOpen(false);
     }
+  }, []);
+
+  // The dock is portaled to <body> so no ancestor overflow/rounding wrapper
+  // can make it float mid-page on iOS Safari.
+  useEffect(() => {
+    setMounted(true);
   }, []);
 
   useEffect(() => {
@@ -318,7 +326,7 @@ export function PageShell({
 
       <main className="purch-main pt-16 px-4 pb-6 sm:px-8 sm:pt-16 sm:py-8">{children}</main>
       <OfflineSync />
-      <MobileDock active={active} />
+      {mounted ? createPortal(<MobileDock active={active} />, document.body) : null}
     </div>
   );
 }

@@ -100,7 +100,7 @@ def test_welcome_notification_copy(monkeypatch):
     monkeypatch.setattr(push_notifications, "notify_user", fake_notify)
     out = push_notifications.send_test("alice")
     assert out["sent"] == 1
-    assert captured["title"] == "Welcome Notification"
+    assert captured["title"] == "Welcome to Purch"
     assert captured["tag"] == "purch-welcome"
     assert "Purch test notification" not in captured["title"]
     assert "From Purch" not in f"{captured['title']} {captured['body']}"
@@ -179,7 +179,7 @@ def test_run_due_reminders_sends_once_and_skips_silent_users(monkeypatch):
     # 20:00 and 20:05 are both due for alice; bob has no subscription; carol is not due.
     assert out["due"] == 3 and out["sent"] == 2 and out["skipped"] == 1
     assert [n[0] for n in notified] == ["alice", "alice"]
-    assert notified[0][1] == "Time to Log Your Transactions"
+    assert notified[0][1] == "Log Reminder: Time to Log Your Transactions"
     assert notified[0][3] == "/log"
 
     notified.clear()

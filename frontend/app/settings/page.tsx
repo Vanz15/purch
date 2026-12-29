@@ -9,6 +9,7 @@ import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { PushNotificationsCard } from "@/components/PushNotificationsCard";
 import { ReminderTimesEditor } from "@/components/ReminderTimesEditor";
+import { ProfileMenu } from "@/components/ProfileMenu";
 import { normalizeProfile, normalizeReminderTimes, type Profile } from "@/lib/profile";
 import { signOutPurch } from "@/lib/signout";
 
@@ -86,7 +87,13 @@ export default function SettingsPage() {
   return (
     <PageShell active="/settings">
       <div className="m-page">
-        <div className="pt-2">
+        <header className="flex items-center justify-between pb-1 pt-2">
+          <ProfileMenu />
+          <span className="text-[13px] font-medium text-[#63636f]">
+            {new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" })}
+          </span>
+        </header>
+        <div className="mt-6">
           <div className="text-[12px] font-medium uppercase tracking-[0.1em] text-[color:var(--purch-taupe)]">Your Account</div>
           <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Settings</h1>
           <p className="m-0 mt-2 text-[13px] leading-relaxed text-[color:var(--purch-muted-ink)]">
@@ -145,6 +152,10 @@ export default function SettingsPage() {
               <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed In As</span>
               <span className="max-w-[60%] truncate text-[13px] font-medium">{auth.email || "Account"}</span>
             </div>
+            <Link href="/onboarding" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="flex-1 text-[13px] font-medium">Redo Setup Questions</span>
+              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
+            </Link>
             <button
               type="button"
               onClick={() => { void signOutPurch(); }}

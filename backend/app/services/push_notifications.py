@@ -328,8 +328,8 @@ def notify_user(
 def send_test(user_id: str) -> dict:
     return notify_user(
         user_id,
-        "Welcome Notification",
-        "You're all set! Purch will send friendly nudges for budgets and money check-ins.",
+        "Welcome to Purch",
+        "You're all set! Friendly budget alerts and log reminders will arrive here.",
         url="/home",
         tag="purch-welcome",
     )
@@ -383,11 +383,11 @@ def notify_budget_alert(user_id: str, category: str) -> dict:
         return {"sent": 0, "skipped": True}
 
     if threshold >= 100:
-        title = f"{category} Budget Over Limit"
+        title = f"Budget Alert: {category} Over Limit"
         body = f"You've spent ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{spent - limit:,.2f} over. Tap to review."
     else:
         left = max(0.0, limit - spent)
-        title = f"{category} Budget at {round(spent / limit * 100)}%"
+        title = f"Budget Alert: {category} at {round(spent / limit * 100)}%"
         body = f"You've used ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{left:,.2f} left this month."
     result = notify_user(user_id, title, body, url="/home", tag=f"budget-{category}-{threshold}")
     result["threshold"] = threshold
@@ -514,7 +514,7 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
             continue
         res = notify_user(
             uid,
-            "Time to Log Your Transactions",
+            "Log Reminder: Time to Log Your Transactions",
             "Quick check-in: add today's spending so your budget stays accurate.",
             url="/log",
             tag=f"log-reminder-{remind_date}-{remind_time}",

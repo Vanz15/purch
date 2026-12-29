@@ -74,9 +74,9 @@ export function PushNotificationsCard() {
     try {
       const res = await api.push.test();
       const count = res?.sent ?? 1;
-      setMessage(`Welcome Notification sent to ${count} device${count === 1 ? "" : "s"}.`);
+      setMessage(`Welcome to Purch sent to ${count} device${count === 1 ? "" : "s"}.`);
     } catch (e: any) {
-      setError(String(e?.message || "Could not send the Welcome Notification.").replace(/^API \/api\/push[^:]*: \d+:\s*/, ""));
+      setError(String(e?.message || "Could not send the Welcome Message.").replace(/^API \/api\/push[^:]*: \d+:\s*/, ""));
     } finally {
       setBusy(null);
     }
@@ -167,7 +167,7 @@ export function PushNotificationsCard() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#181925] px-4 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
               >
                 <Send size={13} aria-hidden="true" />
-                {busy === "test" ? "Sending…" : "Send Welcome Notification"}
+                {busy === "test" ? "Sending…" : "Send Welcome Message"}
               </button>
               <button
                 type="button"

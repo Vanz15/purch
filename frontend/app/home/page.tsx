@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as ReactUIEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, ClipboardList, LogOut, Settings, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
 import { api, AnalyticsResponse, WalletRow, friendlyApiError, peekCache } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
-import { signOutPurch } from "@/lib/signout";
 import { PageShell } from "@/lib/ui";
+import { ProfileMenu } from "@/components/ProfileMenu";
 import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
 import { SpendingRing, type SpendCategory } from "@/components/hairline/spending-ring";
 import { BalanceMeter } from "@/components/hairline/balance-meter";
@@ -50,26 +50,6 @@ export default function HomePage() {
   const slidesRef = useRef<HTMLDivElement>(null);
   const scrollTargetRef = useRef<number | null>(null);
   const SLIDE_COUNT = 2;
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const profileMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!profileMenuOpen) return;
-    function onDown(e: MouseEvent) {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
-        setProfileMenuOpen(false);
-      }
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setProfileMenuOpen(false);
-    }
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [profileMenuOpen]);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) {
@@ -308,7 +288,6 @@ export default function HomePage() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const dateLine = new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" });
-  const initial = (profile.display_name || auth.name || "U").trim().charAt(0).toUpperCase() || "U";
   const ef = view.a;
   const duesAll = (profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0);
 
@@ -316,60 +295,7 @@ export default function HomePage() {
     <PageShell active="/home">
       <div className="m-page">
         <header className="flex items-center justify-between">
-          <div className="relative" ref={profileMenuRef}>
-            <button
-              type="button"
-              aria-label="Open profile menu"
-              aria-haspopup="menu"
-              aria-expanded={profileMenuOpen}
-              onClick={() => setProfileMenuOpen((v) => !v)}
-              className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[16px] font-semibold text-[#2a2a35]"
-            >
-              {auth.avatarUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={auth.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-              ) : (
-                <span className="leading-none">{initial}</span>
-              )}
-            </button>
-            {profileMenuOpen && (
-              <div
-                role="menu"
-                aria-label="Profile menu"
-                className="absolute left-0 top-[calc(100%+8px)] z-50 w-64 overflow-hidden rounded-2xl border border-[#e8e8ee] bg-white p-1.5 shadow-[0_14px_36px_rgba(24,25,37,0.16)]"
-              >
-                <div className="px-2.5 pb-2 pt-1.5">
-                  <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#7a7a87]">Signed In As</div>
-                  <div className="mt-0.5 truncate text-[13px] font-medium text-[#181925]">{auth.email || auth.name || "Account"}</div>
-                </div>
-                <div className="my-1 h-px bg-[#f0f0f3]" />
-                <Link
-                  href="/plan"
-                  role="menuitem"
-                  onClick={() => setProfileMenuOpen(false)}
-                  className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-[13.5px] font-medium text-[#181925] no-underline hover:bg-[#f6f6f8]"
-                >
-                  <ClipboardList size={16} className="text-[#5f5f6e]" aria-hidden="true" /> Plan
-                </Link>
-                <Link
-                  href="/settings"
-                  role="menuitem"
-                  onClick={() => setProfileMenuOpen(false)}
-                  className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-[13.5px] font-medium text-[#181925] no-underline hover:bg-[#f6f6f8]"
-                >
-                  <Settings size={16} className="text-[#5f5f6e]" aria-hidden="true" /> Settings
-                </Link>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => { setProfileMenuOpen(false); void signOutPurch(); }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13.5px] font-medium text-[#c2410c] hover:bg-[#fff5f2]"
-                >
-                  <LogOut size={16} aria-hidden="true" /> Sign Out
-                </button>
-              </div>
-            )}
-          </div>
+          <ProfileMenu />
           <span className="text-[13px] font-medium text-[#63636f]">{dateLine}</span>
         </header>
 

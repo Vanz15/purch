@@ -46,7 +46,7 @@ export default function RootLayout({
         <LaunchScreen />
         <PwaBoot />
         <ToastProvider>
-          <div className="overflow-hidden md:m-3 md:rounded-[28px] md:shadow-lg" style={{ background: 'var(--purch-bg)' }}>
+          <div className="overflow-x-clip md:m-3 md:rounded-[28px] md:shadow-lg" style={{ background: 'var(--purch-bg)' }}>
             {children}
           </div>
         </ToastProvider>
