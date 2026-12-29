@@ -219,14 +219,14 @@ def generate_fallback_reply(
         {"role": "user", "content": user_msg},
     ]
     # One retry with a generous per-attempt timeout: complex plan answers can
-    # take 25-30s; 25s was cutting them off. 2 x 40s fits the client's 120s budget.
+    # take 25-30s; 25s was cutting them off. 2 x 40s fits the client's 180s budget.
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
             response = client.chat.completions.create(
                 model=CONVERSATION_MODEL,
                 messages=messages,
-                max_tokens=1400,
+                max_tokens=1500,
                 timeout=40.0,
             )
             content = ""

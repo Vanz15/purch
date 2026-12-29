@@ -370,3 +370,7 @@
 - Â· in heatmap readout: registry components copied had mojibake "Â·" and BOM; normalized activity-heatmap/donut-chart/combo-chart to clean UTF-8 and replaced with "·". Readout now "3 transactions · Sun, Oct 4".
 - Advisor failure "Couldn't reach the advisor just now" for salary breakdown question (27s trace, Writing answer failed): per-attempt timeout was 25s (too short for complex answers) and max_tokens 800; raised to timeout 40s, max_tokens 1400, still 2 attempts; frontend chat/stream timeout raised 90s -> 120s. Added live smoke probe with salary 8205 history + exact breakdown question; unit test asserts timeout/token budget.
 - Backend 160 passed, 32 skipped; frontend build passes. SW purch-v11.
+
+## 2026-12-29 — 045 Chat timeout 180s, max_tokens 1500 (v034 / SW v12)
+
+- Frontend chat + stream timeout raised 120s -> 180s. Backend advisor max_tokens raised 1400 -> 1500 (40s per attempt x2 stays within 180s). Backend version 034, SW purch-v12. Tests 160 passed, 32 skipped; frontend build passes.

@@ -90,7 +90,7 @@ def test_advisor_uses_generous_timeout_and_token_budget(monkeypatch):
     tone.generate_fallback_reply("how can i break down 8205 into categories?", "neutral", [])
     call = fake.completions.calls[-1]
     assert call["timeout"] >= 40.0
-    assert call["max_tokens"] >= 1400
+    assert call["max_tokens"] >= 1500
 
 
 def test_advisor_retries_once_when_first_reply_is_empty(monkeypatch):
