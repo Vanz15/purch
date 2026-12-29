@@ -123,6 +123,9 @@ async function retryFetch<T>(
         return await authedFetch(path, init);
       } catch (e: any) {
         lastErr = e;
+        // Offline: fail fast instead of running the 52s Render cold-start
+        // retry ladder. Pages with offline data (Log) use their local copy.
+        if (typeof navigator !== "undefined" && navigator.onLine === false) throw e;
         const msg = String(e?.message || "");
         // 4xx answers won't change on retry (auth, rate limit, validation).
         if (msg === "AUTH_REQUIRED" || /failed: (400|401|403|409|422|429)\b/.test(msg)) {
