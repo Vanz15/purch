@@ -516,7 +516,7 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
             uid,
             "Log Reminder: Time to Log Your Transactions",
             "Quick check-in: add today's spending so your budget stays accurate.",
-            url="/log",
+            url="/log?add=1",
             tag=f"log-reminder-{remind_date}-{remind_time}",
         )
         sent += int(res.get("sent") or 0)

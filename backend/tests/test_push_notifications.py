@@ -180,7 +180,7 @@ def test_run_due_reminders_sends_once_and_skips_silent_users(monkeypatch):
     assert out["due"] == 3 and out["sent"] == 2 and out["skipped"] == 1
     assert [n[0] for n in notified] == ["alice", "alice"]
     assert notified[0][1] == "Log Reminder: Time to Log Your Transactions"
-    assert notified[0][3] == "/log"
+    assert notified[0][3] == "/log?add=1"
 
     notified.clear()
     again = push_notifications.run_due_reminders(now_utc=now, window_minutes=20)

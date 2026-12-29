@@ -1,5 +1,5 @@
 /* Purch service worker: offline app shell, static asset cache, web push. */
-const VERSION = "purch-v6";
+const VERSION = "purch-v7";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 const RSC_CACHE = `${VERSION}-rsc`;
@@ -193,32 +193,82 @@ self.addEventListener("push", (event) => {
     data = { title: "Purch", body: event.data ? event.data.text() : "" };
   }
   const title = data.title || "Purch";
+  const tag = data.tag || "purch";
   const options = {
     body: data.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
-    tag: data.tag || "purch",
+    tag,
     renotify: true,
-    data: { url: data.url || "/home" },
+    data: { url: data.url || "/home", tag },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
+function isAddEntryTarget(rawUrl) {
+  try {
+    const u = new URL(rawUrl, self.location.origin);
+    return u.origin === self.location.origin && u.pathname === "/log" && u.searchParams.get("add") === "1";
+  } catch {
+    return false;
+  }
+}
+
+// Ask an open tab/PWA window to run the in-app "+" action (mirrors the mobile
+// dock button: open the Add sheet on Log, or client-side navigate to /log?add=1).
+// Resolves true only when the page acknowledges, so stale pages fall back to a
+// full navigation instead of silently dropping the tap.
+function askClientToOpenAdd(client) {
+  if (!("postMessage" in client)) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), 900);
+    try {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => done(true);
+      client.postMessage({ type: "PURCH_OPEN_ADD" }, [channel.port2]);
+    } catch {
+      done(false);
+    }
+  });
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = new URL((event.notification.data && event.notification.data.url) || "/home", self.location.origin).href;
+  const data = event.notification.data || {};
+  const rawUrl = data.url || "/home";
+  const tag = data.tag || "";
+  // Log reminders open the Add sheet directly. Older reminders sent before
+  // url became /log?add=1 are still recognized by their tag.
+  const openAdd = String(tag).startsWith("log-reminder") || isAddEntryTarget(rawUrl) || rawUrl === "/log";
+  const target = new URL(openAdd ? "/log?add=1" : rawUrl, self.location.origin).href;
   event.waitUntil(
     (async () => {
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      for (const client of all) {
-        if (client.url.startsWith(self.location.origin)) {
-          try {
-            await client.focus();
-            if ("navigate" in client) await client.navigate(target);
+      const clients = all
+        .filter((c) => c.url.startsWith(self.location.origin))
+        .sort((a, b) => Number(Boolean(b.focused)) - Number(Boolean(a.focused)));
+      if (clients.length > 0) {
+        const client = clients[0];
+        try {
+          await client.focus();
+        } catch {
+          /* focus is best effort; still try to message/navigate */
+        }
+        if (openAdd && (await askClientToOpenAdd(client))) return;
+        try {
+          if ("navigate" in client) {
+            await client.navigate(target);
             return;
-          } catch {
-            /* fall through to openWindow */
           }
+        } catch {
+          /* fall through to openWindow */
         }
       }
       if (self.clients.openWindow) await self.clients.openWindow(target);

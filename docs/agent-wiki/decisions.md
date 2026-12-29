@@ -251,3 +251,11 @@
 - Branding: `/icon-192.png` pouch mascot now shown beside "Purch" in landing navbar/footer brand, login, register, app topnav/Brand mark. Removed "P"/text-only logo.
 - Legal: content extracted to `components/LegalContent.tsx`; `/legal/terms` page renders it; new `components/LegalModal.tsx` (Terms/Privacy tabs, sticky header, scroll lock, Escape close) opened from register page instead of navigating away. Terms checkbox logic unchanged.
 - Frontend build passes. Frontend deploy via Vercel; backend v019 requires manual Render deploy (or run migration SQL in Supabase if API role lacks DDL).
+
+## 2026-12-29 — 030 Reminder notification tap opens Log Add sheet (same as dock + button)
+
+- Backend reminder push payload url changed from `/log` to `/log?add=1`; test updated. Included in uncommitted backend v019.
+- Log page already opens Add sheet when `/log?add=1` is loaded, or when `purch:add-entry` event fires while already on Log.
+- SW bumped to purch-v7. Push handler stores tag in notification data. Notification click: log reminders (tag `log-reminder*` or `/log` urls) target `/log?add=1`; budget/welcome notifications keep their own url. For reminders, SW asks an existing same-origin window to run the in-app add action via `PURCH_OPEN_ADD` (MessageChannel ack, 900ms timeout) and falls back to `client.navigate` / `openWindow` if no ack or no window.
+- PwaBoot listens for service worker messages: on `PURCH_OPEN_ADD`, if pathname is `/log` dispatch `purch:add-entry` (instant sheet), else `router.push("/log?add=1")`; acks success.
+- Backend tests 112 passed, 25 skipped; frontend build passes; `node --check frontend/public/sw.js` passes. Needs Vercel (SW v7) + Render v019 deploy.

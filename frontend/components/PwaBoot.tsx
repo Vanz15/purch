@@ -26,6 +26,30 @@ export function PwaBoot() {
     return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
   }, []);
 
+  // Notification taps: the service worker asks us to run the same action as
+  // the mobile dock "+" button (open Add on Log, or route to /log?add=1).
+  // Acknowledge so the SW skips its full-page-navigation fallback.
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+    function onMessage(event: MessageEvent) {
+      const data = event.data as { type?: string } | null;
+      if (!data || data.type !== "PURCH_OPEN_ADD") return;
+      const port = event.ports && event.ports[0];
+      try {
+        if (window.location.pathname === "/log") {
+          window.dispatchEvent(new CustomEvent("purch:add-entry"));
+        } else {
+          router.push("/log?add=1");
+        }
+        port?.postMessage("ok");
+      } catch {
+        /* unacknowledged: the service worker falls back to navigation */
+      }
+    }
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, [router]);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     if (!("serviceWorker" in navigator)) return;
