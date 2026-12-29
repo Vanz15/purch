@@ -363,3 +363,10 @@
 - Cashflow/graphs: analytics adds income_total (received transactions this month); Home cashflow uses logged income when present (label "Income logged") else take-home plan; chooseWallet/chat invalidates cache. Home now fetches transactions limit 1000.
 - Home visuals: replaced StreakChain with Hairline ActivityHeatmap (daily transaction count, chart-1 purple, 26 weeks); replaced SpendingRing/Where it went with Hairline DonutChart title "Where Your Money Went This Month" using chart-1..5 palette; added Hairline ComboChart "Daily Spending" (daily spend bars + 7-day average). Installed registry components activity-heatmap, donut-chart, combo-chart. SW bumped purch-v10.
 - Backend tests: 159 passed, 31 skipped (added narration, income frequency, profile card/age/EF, tools baseline tests). Frontend build passes.
+
+## 2026-12-29 — 044 Lighter chart green, fix Â· mojibake in heatmap, advisor timeout fix for long answers (v033 / SW v11)
+
+- Daily Spending line: --chart-2 changed from #2f9e63 to lighter green #7bd8a5 (also donut second slice).
+- Â· in heatmap readout: registry components copied had mojibake "Â·" and BOM; normalized activity-heatmap/donut-chart/combo-chart to clean UTF-8 and replaced with "·". Readout now "3 transactions · Sun, Oct 4".
+- Advisor failure "Couldn't reach the advisor just now" for salary breakdown question (27s trace, Writing answer failed): per-attempt timeout was 25s (too short for complex answers) and max_tokens 800; raised to timeout 40s, max_tokens 1400, still 2 attempts; frontend chat/stream timeout raised 90s -> 120s. Added live smoke probe with salary 8205 history + exact breakdown question; unit test asserts timeout/token budget.
+- Backend 160 passed, 32 skipped; frontend build passes. SW purch-v11.

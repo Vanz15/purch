@@ -89,7 +89,10 @@ async function authedFetch(
     let signal = init.signal;
     if (!signal && typeof AbortController !== "undefined") {
       const ctrl = new AbortController();
-      timeoutId = setTimeout(() => ctrl.abort(), path === "/api/chat" ? 90000 : 30000);
+      timeoutId = setTimeout(
+        () => ctrl.abort(),
+        path === "/api/chat" || path === "/api/chat/stream" ? 120000 : 30000
+      );
       signal = ctrl.signal;
     }
     const res = await fetch(`${API_URL}${path}`, { ...init, headers, ...(signal ? { signal } : {}) });
@@ -171,7 +174,7 @@ async function streamChat(
   let lastErr: any;
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctrl = new AbortController();
-    const timeout = setTimeout(() => ctrl.abort(), 90000);
+    const timeout = setTimeout(() => ctrl.abort(), 120000);
     beginNet();
     try {
       const res = await fetch(`${API_URL}${path}`, {

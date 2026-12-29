@@ -218,17 +218,16 @@ def generate_fallback_reply(
         {"role": "system", "content": system},
         {"role": "user", "content": user_msg},
     ]
-    # One retry with a per-attempt timeout keeps the advisor under the client's
-    # 90s budget (web lookup + 2 x 25s max). DeepSeek/OpenCode may briefly
-    # 5xx/rate-limit or return empty content on a reasoning-only finish.
+    # One retry with a generous per-attempt timeout: complex plan answers can
+    # take 25-30s; 25s was cutting them off. 2 x 40s fits the client's 120s budget.
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
             response = client.chat.completions.create(
                 model=CONVERSATION_MODEL,
                 messages=messages,
-                max_tokens=800,
-                timeout=25.0,
+                max_tokens=1400,
+                timeout=40.0,
             )
             content = ""
             finish = None

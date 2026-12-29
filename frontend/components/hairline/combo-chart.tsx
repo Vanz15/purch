@@ -1,5 +1,5 @@
-﻿// Hairline UI Â· combo-chart Â· MIT License
-// Copyright (c) 2026 Hairline UI Â· https://hairlineui.com/license#components
+// Hairline UI · combo-chart · MIT License
+// Copyright (c) 2026 Hairline UI · https://hairlineui.com/license#components
 
 "use client";
 

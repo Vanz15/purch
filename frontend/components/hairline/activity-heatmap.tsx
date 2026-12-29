@@ -1,5 +1,5 @@
-﻿// Hairline UI Â· activity-heatmap Â· MIT License
-// Copyright (c) 2026 Hairline UI Â· https://hairlineui.com/license#components
+// Hairline UI · activity-heatmap · MIT License
+// Copyright (c) 2026 Hairline UI · https://hairlineui.com/license#components
 
 "use client";
 
@@ -280,7 +280,7 @@ export function ActivityHeatmap({
                 <NumberRoll value={current?.value ?? 0} locales={locales} duration={600} />
               </span>
               <span className="opacity-70">
-                <TextMorph duration={360}>{`${named(current?.value ?? 0)} Â· ${current ? dayLabel(current.t) : ""}`}</TextMorph>
+                <TextMorph duration={360}>{`${named(current?.value ?? 0)} · ${current ? dayLabel(current.t) : ""}`}</TextMorph>
               </span>
             </div>
           </div>

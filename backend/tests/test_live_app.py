@@ -134,6 +134,21 @@ def test_live_taglish_bitcoin_advice_quotes_live_price():
     assert any(w in low for w in (" ang ", " ng ", " sa ", "mga ", "hindi ", "ba ")), advice[:300]
 
 
+def test_live_salary_breakdown_question_answers_after_timeout_fix():
+    q = "now, how can i break that down into categories (which of which to go to) to spend it wisely"
+    url = f"{API}/health/web?q={urllib.parse.quote(q)}&advise=1"
+    status, body = _get(url, timeout=170)
+    assert status == 200
+    data = json.loads(body)
+    assert int(str(data.get("version"))) >= 33
+    advice = data.get("advice_preview") or ""
+    assert len(advice.strip()) > 60
+    low = advice.lower()
+    assert "couldn't reach the advisor" not in low
+    assert "could not reach the advisor" not in low
+    assert any(w in low for w in ("categor", "budget", "spend", "savings", "needs", "wants"))
+
+
 def test_live_frontend_chat_page_serves():
     status, html = _get(f"{WEB}/chat", timeout=45)
     assert status == 200
