@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="021", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="022", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -141,3 +141,13 @@ async def health():
     except Exception:
         pass
     return {"status": "ok", "postgres": bootstrap.is_postgres(), "llm": llm, "model": model}
+
+
+@app.get("/health/web")
+async def health_web():
+    """Diagnostic: check outbound connectivity to each web lookup source."""
+    from app.services import web_lookup
+
+    result = await asyncio.to_thread(web_lookup.probe)
+    result["version"] = app.version
+    return result

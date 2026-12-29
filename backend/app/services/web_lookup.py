@@ -11,10 +11,28 @@ import html
 import json
 import logging
 import re
+import ssl
+import time
 import urllib.parse
 import urllib.request
 
 logger = logging.getLogger("purch.web")
+
+# Render's minimal Python image may not expose a system CA bundle to urllib,
+# while OpenAI/httpx work via certifi. Use certifi explicitly so outbound RSS /
+# FX / crypto lookups verify HTTPS on Render too.
+try:
+    import certifi
+
+    _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+    _CA_SOURCE = "certifi"
+except Exception:  # pragma: no cover - certifi is installed via openai/requests
+    _SSL_CONTEXT = ssl.create_default_context()
+    _CA_SOURCE = "system"
+
+
+def _open_url(req: urllib.request.Request, timeout: float):
+    return urllib.request.urlopen(req, timeout=timeout, context=_SSL_CONTEXT)
 
 # Time-sensitive / factual questions worth a live check. Personal spending
 # questions are handled by the snapshot, so they are excluded below.
@@ -174,7 +192,7 @@ def _fx_line(query: str) -> str:
         return ""
     try:
         req = urllib.request.Request(_FX_API + base, headers={"User-Agent": _UA, "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
+        with _open_url(req, 6.0) as resp:
             data = json.loads(resp.read(200_000).decode("utf-8", "replace"))
         rate = ((data or {}).get("rates") or {}).get("PHP")
         if not rate:
@@ -229,7 +247,7 @@ def _fetch_json(url: str, timeout: float = 6.0) -> dict:
             "Accept-Language": "en-US,en;q=0.9",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open_url(req, timeout) as resp:
         return json.loads(resp.read(250_000).decode("utf-8", "replace"))
 
 
@@ -324,7 +342,7 @@ def _fetch_feed(url: str, timeout: float = 7.0) -> str:
             "Accept-Language": "en-US,en;q=0.9",
         },
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open_url(req, timeout) as resp:
         return resp.read(700_000).decode("utf-8", "replace")
 
 
@@ -377,3 +395,49 @@ def search_web(query: str, max_results: int = 4, max_chars: int = 1200) -> str:
             logger.warning("web lookup %s failed: %s: %s", label, type(exc).__name__, exc)
             continue
     return "\n".join(parts)[:max_chars]
+
+
+def _probe_url(label: str, url: str, timeout: float = 5.0) -> dict:
+    started = time.perf_counter()
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": _UA,
+            "Accept": "application/json, application/rss+xml, application/xml;q=0.9, */*;q=0.5",
+            "Accept-Language": "en-US,en;q=0.9",
+        },
+    )
+    try:
+        with _open_url(req, timeout) as resp:
+            body = resp.read(100_000)
+            status = getattr(resp, "status", None)
+        return {
+            "source": label,
+            "ok": bool(status is None or 200 <= int(status) < 300),
+            "status": status,
+            "bytes": len(body),
+            "ms": round((time.perf_counter() - started) * 1000),
+        }
+    except Exception as exc:
+        return {
+            "source": label,
+            "ok": False,
+            "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+            "ms": round((time.perf_counter() - started) * 1000),
+        }
+
+
+def probe() -> dict:
+    """Diagnostic: try each fixed live-data source from this server."""
+    targets = [
+        ("coingecko", f"{_CRYPTO_API}?ids=bitcoin&vs_currencies=usd,php"),
+        ("yahoo", f"{_YAHOO_CHART}BTC-USD?range=1d&interval=1d"),
+        ("fx", f"{_FX_API}USD"),
+        ("bing_news", f"{_BING_NEWS_RSS}bitcoin"),
+        ("google_news", f"{_GOOGLE_NEWS_RSS}bitcoin"),
+    ]
+    return {
+        "ca": _CA_SOURCE,
+        "proxy_configured": bool(urllib.request.getproxies()),
+        "sources": [_probe_url(label, url) for label, url in targets],
+    }

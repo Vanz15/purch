@@ -66,7 +66,7 @@ def test_search_web_extracts_rss_snippets(monkeypatch):
     ])
     seen = []
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kwargs):
         seen.append(req.full_url)
         return _Resp(feed)
 
@@ -80,7 +80,7 @@ def test_search_web_extracts_rss_snippets(monkeypatch):
 def test_search_web_falls_back_to_google_news_feed(monkeypatch):
     calls = []
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kwargs):
         calls.append(req.full_url)
         if "news.google.com" in req.full_url:
             return _Resp(_rss([("BSP holds rates - PNA", "https://news.google.com/rss/articles/x", "Policy rate stays at 5.5%.")]))
@@ -95,7 +95,7 @@ def test_search_web_falls_back_to_google_news_feed(monkeypatch):
 def test_search_web_prepends_live_fx_rate(monkeypatch):
     calls = []
 
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kwargs):
         calls.append(req.full_url)
         if "open.er-api.com" in req.full_url:
             return _Resp(json.dumps({
@@ -120,6 +120,21 @@ def test_search_web_fails_soft(monkeypatch):
     assert web_lookup.search_web("anything") == ""
 
 
+def test_web_probe_reports_each_source_and_uses_certifi(monkeypatch):
+    def fake_urlopen(req, timeout=0, context=None, **kwargs):
+        if "coingecko.com" in req.full_url:
+            return _Resp(b'{"bitcoin":{"usd":1}}')
+        raise OSError("blocked")
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.probe()
+    assert out["ca"] == "certifi"
+    by_source = {row["source"]: row for row in out["sources"]}
+    assert by_source["coingecko"]["ok"] is True
+    assert by_source["bing_news"]["ok"] is False
+    assert "blocked" in by_source["bing_news"]["error"]
+
+
 def test_followup_check_resolves_earlier_live_question():
     history = [
         {"role": "user", "content": "what is the price of bitcoin right now?"},
@@ -135,7 +150,7 @@ def test_followup_check_resolves_earlier_live_question():
 
 
 def test_search_web_prepends_live_crypto_price(monkeypatch):
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kwargs):
         if "coingecko.com" in req.full_url:
             return _Resp(json.dumps({
                 "bitcoin": {"usd": 49201, "php": 3169783, "usd_24h_change": 1.9148},
@@ -152,7 +167,7 @@ def test_search_web_prepends_live_crypto_price(monkeypatch):
 
 
 def test_crypto_price_falls_back_to_yahoo_finance(monkeypatch):
-    def fake_urlopen(req, timeout=0):
+    def fake_urlopen(req, timeout=0, **kwargs):
         url = req.full_url
         if "coingecko.com" in url:
             raise OSError("blocked")

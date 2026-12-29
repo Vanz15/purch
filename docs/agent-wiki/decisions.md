@@ -273,3 +273,10 @@
 - Why crypto lookups could come back empty: search_web only used Bing News RSS -> Google News RSS, whose failures were swallowed silently (`except Exception: continue`), so a blocked/empty RSS response on Render produced no results and no logs. Added per-source logging under logger `purch.web` (`web lookup <source> failed/no usable items`).
 - Added live crypto price line: CoinGecko simple/price (bitcoin, ethereum, solana, ripple/xrp, dogecoin, cardano, binancecoin, tether; USD + PHP + 24h change), Yahoo Finance chart fallback (price, PHP=X conversion, % vs previous close). FX and crypto lines are prepended before news snippets. Verified locally: search_web("what is the price of bitcoin right now?") returns live CoinGecko line + news in ~2.8s.
 - Backend version bumped 020 -> 021. Tests 118 passed, 25 skipped. No frontend changes. Render v021 deploy needed; after that, if RSS sources still fail from Render, logs show `purch.web` warnings with the exact error/status.
+
+## 2026-12-29 — 033 Web lookup SSL CA fix (certifi) + /health/web diagnostics (v022)
+
+- Live backend confirmed 021; chat still got empty web results ("No live web results loaded"). Pasted Render logs ended 05:49:09 UTC while chat was ~1:50 PM PH (~05:50 UTC), so no POST /api/chat or purch.web lines were included.
+- Likely Render-only failure: web_lookup used urllib.request.urlopen with default SSL context; Render's Python image may lack a system CA bundle for urllib while openai/httpx succeed via certifi/truststore. v022 adds `_open_url()` using `ssl.create_default_context(cafile=certifi.where())` (fallback to system context) for all FX/crypto/RSS fetches.
+- Added public diagnostic GET /health/web -> web_lookup.probe(): per-source status/bytes/ms or exact error for coingecko, yahoo, fx, bing_news, google_news, plus ca source, proxy_configured, version. Fixed source list, no user input, safe to expose.
+- Backend version 022. Tests 119 passed, 25 skipped. Local probe: all 5 sources 200 OK with certifi. Render deploy needed; call https://purch-api.onrender.com/health/web to see exactly what Render can reach.
