@@ -520,10 +520,18 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
             tag=f"log-reminder-{remind_date}-{remind_time}",
         )
         sent += int(res.get("sent") or 0)
-    return {
+    result = {
         "ok": True,
         "users": len({u for u, _, _ in due_jobs}),
         "due": len(due_jobs),
         "sent": sent,
         "skipped": skipped,
     }
+    logger.info(
+        "reminders run: users=%d due=%d sent=%d skipped=%d",
+        result["users"],
+        result["due"],
+        result["sent"],
+        result["skipped"],
+    )
+    return result

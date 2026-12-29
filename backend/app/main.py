@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="031", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="032", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

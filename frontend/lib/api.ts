@@ -404,6 +404,7 @@ export interface ChatResponse {
 
 export interface AnalyticsResponse {
   kpi: { tx_count: number; total: number };
+  income_total?: number;
   trend: Array<{ day: string; iso: string; total: number; count: number }>;
   trend_peak: number;
   categories: Array<{ category: string; total: number; count: number; pct_of_total: number }>;

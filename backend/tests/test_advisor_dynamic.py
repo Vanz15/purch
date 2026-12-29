@@ -493,6 +493,36 @@ def test_crypto_price_falls_back_to_yahoo_finance(monkeypatch):
 # ── money rules mirror the Plan page ─────────────────────────────────────
 
 
+def test_profile_lines_include_age_pay_frequency_and_emergency_fund_gap():
+    import agent.planner as _planner  # noqa: F401 - ensure sys.path
+    profile = {
+        "display_name": "Aivan",
+        "age": 23,
+        "income_sources": [{"name": "Salary", "amount": 18500, "frequency": "semimonthly", "paydays": [15, 30]}],
+        "monthly_income": 18500,
+        "ef_current": 0,
+        "ef_target": 0,
+    }
+    text = "\n".join(advisor_context._profile_lines(profile))
+    assert "age 23" in text
+    assert "Salary: paid twice a month on day(s) 15, 30" in text
+    assert "EMERGENCY FUND: not set up yet" in text
+    card = advisor_context._profile_lines(profile)
+    assert any("age 23" in x for x in card)
+
+
+def test_profile_card_has_age_and_emergency_fund_without_balances(monkeypatch):
+    monkeypatch.setattr(advisor_context, "_load_profile", lambda uid: {
+        "display_name": "Aivan", "age": 23, "ef_current": 0, "ef_target": 0,
+        "income_sources": [{"name": "Salary", "amount": 18500, "frequency": "weekly", "paydays": []}],
+    })
+    card = advisor_context.profile_card("alice")
+    assert "age 23" in card
+    assert "paid weekly" in card
+    assert "emergency fund: not set up yet" in card
+    assert "18,500" not in card
+
+
 def test_money_rules_include_investment_cap_and_savings_rate():
     profile = {
         "monthly_income": 30000,

@@ -40,7 +40,7 @@ def test_clean_profile_defaults_for_empty_payload():
     {"monthly_income": "abc"},
     {"ef_target": float("inf")},
     {"paydays": [0, 30]},
-    {"paydays": [15]},
+    {"paydays": [1, 2, 3, 4, 5, 6]},
     {"crypto_cap_pct": 101},
     {"categories": [{"name": "Food", "kind": "need", "monthly_limit": 1}, {"name": "food", "kind": "want", "monthly_limit": 2}]},
     {"categories": [{"name": "Food", "kind": "bogus", "monthly_limit": 1}]},
@@ -158,3 +158,19 @@ def test_multiple_income_sources_and_investments():
         clean_profile({"income_sources": [{"name": "Salary", "amount": 100, "payday": 32}]})
     with pytest.raises(ValueError):
         clean_profile({"investments": ["dogecoin"]})
+
+
+def test_income_frequency_monthly_semimonthly_weekly():
+    monthly = clean_profile({"income_sources": [{"name": "Salary", "amount": 20000, "frequency": "monthly", "paydays": [15]}]})
+    assert monthly["income_sources"][0]["frequency"] == "monthly"
+    assert monthly["income_sources"][0]["paydays"] == [15]
+    assert monthly["paydays"] == [15]
+
+    twice = clean_profile({"income_sources": [{"name": "Salary", "amount": 20000, "frequency": "semimonthly", "paydays": [15, 30]}]})
+    assert twice["income_sources"][0]["frequency"] == "semimonthly"
+    assert twice["paydays"] == [15, 30]
+
+    weekly = clean_profile({"income_sources": [{"name": "Salary", "amount": 20000, "frequency": "weekly", "paydays": [1, 8, 15, 22]}]})
+    assert weekly["income_sources"][0]["frequency"] == "weekly"
+    assert weekly["income_sources"][0]["paydays"] == []
+    assert weekly["paydays"] == []

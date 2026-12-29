@@ -10,9 +10,12 @@ import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { ProfileMenu } from "@/components/ProfileMenu";
 import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
-import { SpendingRing, type SpendCategory } from "@/components/hairline/spending-ring";
+import type { SpendCategory } from "@/components/hairline/spending-ring";
 import { BalanceMeter } from "@/components/hairline/balance-meter";
-import { StreakChain, type StreakDay } from "@/components/hairline/streak-chain";
+import type { StreakDay } from "@/components/hairline/streak-chain";
+import { ActivityHeatmap } from "@/components/hairline/activity-heatmap";
+import { DonutChart } from "@/components/hairline/donut-chart";
+import { ComboChart } from "@/components/hairline/combo-chart";
 
 function localISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -53,6 +56,7 @@ export default function HomePage() {
   const [wallets, setWallets] = useState<WalletRow[]>(() =>
     (cachedWallets?.wallets || []).filter((x) => !x.is_archived)
   );
+  const [txs, setTxs] = useState<any[]>([]);
   const [loading, setLoading] = useState(() => !hasCachedHome);
   const [error, setError] = useState("");
   const [openCat, setOpenCat] = useState<string | null>(null);
@@ -68,10 +72,11 @@ export default function HomePage() {
       setError("");
     }
     try {
-      const [p, a, w] = await Promise.all([
+      const [p, a, w, t] = await Promise.all([
         api.profile.get(),
         api.analytics.get(0, 0),
         api.wallets.list(false).catch(() => ({ wallets: [] as WalletRow[] })),
+        api.transactions.list({ limit: 1000 }).catch(() => ({ transactions: [] })),
       ]);
       if (!p.onboarding_complete) {
         router.replace("/onboarding");
@@ -80,8 +85,7 @@ export default function HomePage() {
       setProfile(normalizeProfile(p.profile));
       setAnalytics(a);
       setWallets((w?.wallets || []).filter((x: WalletRow) => !x.is_archived));
-      // Warm the cache so Log opens without a loading screen.
-      api.transactions.list({ limit: 200 }).catch(() => {});
+      setTxs(t?.transactions || []);
     } catch (e: any) {
       // A failed silent refresh keeps the cached dashboard on screen.
       if (!silent) setError(friendlyApiError(e, "Could not load your dashboard."));
@@ -150,6 +154,26 @@ export default function HomePage() {
         };
       });
   }, [profile, analytics, parts]);
+
+  const heatmapDays = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const tx of txs) {
+      const d = String(tx?.tx_timestamp || "").slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([date, value]) => ({ date, value }));
+  }, [txs]);
+
+  const comboDays = useMemo(
+    () =>
+      (analytics?.trend || []).map((p) => ({
+        key: p.iso,
+        label: p.day,
+        title: p.iso,
+        value: Number(p.total || 0),
+      })),
+    [analytics]
+  );
 
   // Category limits at or above 80% this month → alert banner (same threshold
   // the chat uses after logging a purchase).
@@ -318,18 +342,16 @@ export default function HomePage() {
           <p className="m-0 mt-1.5 text-[15px] leading-relaxed text-[#63636f]">Here is where your money stands today.</p>
         </div>
 
-        {/* Daily check-in: Hairline StreakChain — above Left to spend */}
+        {/* Logging activity: daily transaction count heatmap */}
         <section className="mt-6">
-          <StreakChain
-            history={streakHistory}
-            today={checkins.includes(todayStr)}
-            deadline={new Date(new Date().setHours(23, 59, 59, 999))}
-            best={bestStreak(checkins)}
-            date={todayStr}
-            title="Daily money check-in"
-            actionLabel="Check in today"
-            colors={["#5b4bc4", "#a78bfa"]}
-            onCompleteToday={completeToday}
+          <ActivityHeatmap
+            data={heatmapDays}
+            weeks={26}
+            unit={{ one: "transaction", other: "transactions" }}
+            color="var(--chart-1)"
+            title="Logging Activity"
+            description="Transactions logged per day"
+            locales="en-PH"
           />
         </section>
 
@@ -516,35 +538,52 @@ export default function HomePage() {
           <Link href="/chat" className="mt-1.5 inline-block text-[13px] font-semibold text-[#5b4bc4]" style={{ textDecoration: "none" }}>Ask your advisor →</Link>
         </div>
 
-        {/* Where the money went: Hairline SpendingRing, drilling into top items */}
+        {/* Where the money went: Hairline DonutChart with category legend */}
         {ringData.length > 0 && (
           <section className="mt-8">
-            <div className="mb-2.5 flex items-baseline justify-between">
-              <h2 className="m-0 text-[18px] font-semibold tracking-[-0.01em]">Where it went</h2>
-              <Link href="/log" className="text-[13px] font-medium text-[#5f5f6e]" style={{ textDecoration: "none" }}>All activity</Link>
-            </div>
-            <div className="flex justify-center rounded-2xl border border-[#e8e8ee] bg-white py-6">
-              <SpendingRing
-                data={ringData}
-                label={ringData.length === 1 ? `${ringData[0].label} · ${view.monthLabel}` : `Spent in ${view.monthLabel}`}
-                format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
-                locales="en-PH"
-                size={272}
-                thickness={44}
-                legend
-                open={openCat}
-                onOpenChange={setOpenCat}
-              />
-            </div>
+            <DonutChart
+              title="Where Your Money Went This Month"
+              description={view.monthLabel}
+              data={ringData.map((d, i) => ({
+                id: d.id,
+                label: d.label,
+                value: d.value,
+                color: `var(--chart-${(i % 5) + 1})`,
+              }))}
+              centerLabel="Spent"
+              format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
+              locales="en-PH"
+              action={
+                <Link href="/log" className="text-[13px] font-medium text-[#5f5f6e]" style={{ textDecoration: "none" }}>
+                  All activity
+                </Link>
+              }
+            />
           </section>
         )}
 
-        {/* Cash flow: Hairline BalanceMeter */}
+        {/* Daily spending with rolling average */}
+        {comboDays.length > 0 && (
+          <section className="mt-8">
+            <ComboChart
+              title="Daily Spending"
+              days={comboDays}
+              series={["Spent", "7-day average"]}
+              format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
+              locales="en-PH"
+            />
+          </section>
+        )}
+
+        {/* Cash flow: Hairline BalanceMeter using actual logged income when available */}
         <section className="mt-8">
           <h2 className="m-0 mb-2.5 text-[18px] font-semibold tracking-[-0.01em]">Cash flow this month</h2>
           <BalanceMeter
             title="Net so far"
-            inflow={{ label: "Take-home", value: ef.income }}
+            inflow={{
+              label: Number(analytics?.income_total || 0) > 0 ? "Income logged" : "Take-home plan",
+              value: Number(analytics?.income_total || 0) > 0 ? Number(analytics?.income_total) : ef.income,
+            }}
             outflow={{ label: "Spent + dues", value: view.spent + ef.dues }}
             format={{ style: "currency", currency: "PHP", maximumFractionDigits: 0 }}
             locales="en-PH"

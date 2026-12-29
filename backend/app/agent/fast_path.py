@@ -91,7 +91,17 @@ _LOG_RE = re.compile(
     re.I,
 )
 
+# Narration / answers about the user themselves must never be parsed as
+# "item + amount" purchases (e.g. "I am 23 years old" -> log_transaction).
+_NARRATION_RE = re.compile(
+    r"^(?:(?:i\s+am|i['’]m|im)\b|i\s+(?:was|feel|felt|think|thought|live|work|study|grew up|turned|just turned|graduated|believe|prefer)\b|"
+    r"my\s+(?:age|job|work|story|name|birthday|goal|dream|family|life|age is)\b|"
+    r"(?:today\s+)?i\s+(?:turned|feel|am)\b)",
+    re.I,
+)
+
 _LOG_BLOCK_WORDS = {
+    "i", "i'm", "im", "am", "was", "were", "years", "old", "age", "feel", "felt", "story",
     "should", "can", "could", "would", "will", "afford", "worth", "think", "advice",
     "budget", "transfer", "move", "empty", "clear", "reset", "set", "create", "rename",
     "delete", "remove", "edit", "change", "update", "add", "take", "withdraw", "deposit",
@@ -154,6 +164,11 @@ def fast_actions(user_id: str, message: str) -> list[dict] | None:
 
     if _QUERY_RE.search(text):
         return [{"action_type": "query_transactions", "raw_segment": text}]
+
+    # Personal statements / narration / answers go to the conversational
+    # advisor, never the purchase parser.
+    if _NARRATION_RE.match(text):
+        return [{"action_type": "chat", "raw_segment": text}]
 
     # Simple single purchase: "coffee 150 gcash", "milk tea 85 gcash", "fries 100 php".
     if "?" not in text:

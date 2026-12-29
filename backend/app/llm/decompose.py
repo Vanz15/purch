@@ -116,7 +116,10 @@ ACTION TYPES:
   bought anything yet, they are asking what to do. Advice may mention past
   spending, budgets, income, or goals; classify it as advice, not query.
 
-- chat: greetings, thanks, or small talk with no financial or advice ask.
+- chat: greetings, thanks, small talk, personal statements/answers/narration with no financial action
+  ("I am 23 years old", "my name is Aivan", "I had a rough day", "I'm answering your question", stories).
+  NEVER log_transaction for personal facts or stories unless the user explicitly says money was spent,
+  received, given, lent, or borrowed.
 
 RULES:
 0. Understand casual, messy, or mixed-language messages (English, Taglish,

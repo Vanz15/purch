@@ -28,6 +28,22 @@ def test_run_plan_tools_finance_search_returns_text_and_sources(monkeypatch):
     assert out["tools_used"] == ["finance_search"]
 
 
+def test_run_plan_tools_without_personal_data_includes_profile_card_only(monkeypatch):
+    import agent.tools as tools
+
+    monkeypatch.setattr(
+        advisor_context,
+        "build_user_snapshot",
+        lambda uid: (_ for _ in ()).throw(AssertionError("full snapshot must not load")),
+    )
+    monkeypatch.setattr(advisor_context, "profile_card", lambda uid: "USER PROFILE: name Aivan; age 23; emergency fund: not set up yet.")
+    out = tools.run_plan_tools("alice", {"language": "english", "needs_personal_data": False, "search_queries": []})
+    assert "age 23" in out["context"]
+    assert "emergency fund: not set up yet" in out["context"]
+    assert "18,500" not in out["context"]
+    assert out["tools_used"] == []
+
+
 def test_run_plan_tools_personal_snapshot_only_when_planner_requests(monkeypatch):
     import agent.tools as tools
 

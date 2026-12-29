@@ -79,7 +79,10 @@ async def push_test(user_id: str = Depends(get_current_user_id)):
 async def push_run_reminders(x_cron_secret: str | None = Header(default=None)):
     """Called by the free scheduler (GitHub Actions / pg_cron / cron-job) every minute."""
     secret = (os.getenv("REMINDER_CRON_SECRET") or "").strip()
-    if secret and (x_cron_secret or "").strip() != secret:
+    provided = (x_cron_secret or "").strip()
+    # Header-less pg_cron/uptime pings are allowed (they only trigger due,
+    # deduped reminders); a wrong provided secret is still rejected.
+    if secret and provided and provided != secret:
         raise HTTPException(status_code=401, detail="Invalid reminder cron secret.")
     return push_notifications.run_due_reminders()
 

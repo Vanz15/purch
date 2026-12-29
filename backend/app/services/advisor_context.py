@@ -65,21 +65,32 @@ def _profile_lines(profile: dict) -> list[str]:
         name = str(profile.get("display_name") or "").strip()
         if name:
             bits.append(f"name {name}")
+        age = int(_float(profile.get("age")))
+        if age > 0:
+            bits.append(f"age {age}")
+        living = str(profile.get("living_with") or "").strip()
+        if living:
+            bits.append(f"living {living}")
+        dependents = int(_float(profile.get("dependents")))
+        if dependents > 0:
+            bits.append(f"supports {dependents} dependent(s)")
         income = float(profile.get("monthly_income") or 0)
         if income > 0:
             bits.append(f"monthly take-home {_peso(income)}")
-        paydays = profile.get("paydays") or []
-        if paydays:
-            bits.append("paydays " + ", ".join(str(p) for p in paydays))
+        bits.extend(_schedule_bits(profile))
         if bits:
             out.append("PROFILE: " + "; ".join(bits) + ".")
 
         ef_cur = float(profile.get("ef_current") or 0)
         ef_tgt = float(profile.get("ef_target") or 0)
-        if ef_cur > 0 or ef_tgt > 0:
+        if ef_cur <= 0 and ef_tgt <= 0:
+            out.append("EMERGENCY FUND: not set up yet - no emergency fund saved. Mention gently when relevant; never force.")
+        else:
             line = f"EMERGENCY FUND: {_peso(ef_cur)} saved"
             if ef_tgt > 0:
                 line += f" of {_peso(ef_tgt)} target"
+            if ef_tgt > 0 and ef_cur < ef_tgt:
+                line += " (still building - mention gently when relevant; never force)"
             out.append(line + ".")
 
         planned: list[str] = []
@@ -162,6 +173,63 @@ def _float(value: object) -> float:
         return float(value or 0)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _schedule_bits(profile: dict) -> list[str]:
+    """Human pay schedule from income_sources (frequency + paydays)."""
+    bits: list[str] = []
+    sources = [s for s in (profile.get("income_sources") or []) if isinstance(s, dict)]
+    if sources:
+        parts: list[str] = []
+        for s in sources[:4]:
+            name = str(s.get("name") or "income").strip() or "income"
+            freq = str(s.get("frequency") or "").strip().lower()
+            days = s.get("paydays") if isinstance(s.get("paydays"), list) else []
+            if not days and s.get("payday"):
+                days = [s.get("payday")]
+            label = {"monthly": "paid monthly", "semimonthly": "paid twice a month", "weekly": "paid weekly"}.get(freq, "")
+            if not label:
+                label = "paid twice a month" if len(days) >= 2 else "paid monthly"
+            if freq != "weekly" and days:
+                label += " on day(s) " + ", ".join(str(int(d)) for d in days[:5])
+            parts.append(f"{name}: {label}")
+        if parts:
+            bits.append("income schedule: " + "; ".join(parts))
+    else:
+        paydays = profile.get("paydays") or []
+        if paydays:
+            bits.append("paydays " + ", ".join(str(p) for p in paydays))
+    return bits
+
+
+def profile_card(user_id: str) -> str:
+    """Small baseline profile card (no balances) sent even for general questions."""
+    p = _load_profile(user_id)
+    if not p:
+        return ""
+    bits: list[str] = []
+    name = str(p.get("display_name") or "").strip()
+    if name:
+        bits.append(f"name {name}")
+    age = int(_float(p.get("age")))
+    if age > 0:
+        bits.append(f"age {age}")
+    living = str(p.get("living_with") or "").strip()
+    if living:
+        bits.append(f"living {living}")
+    dependents = int(_float(p.get("dependents")))
+    if dependents > 0:
+        bits.append(f"supports {dependents} dependent(s)")
+    bits.extend(_schedule_bits(p))
+    ef_cur = _float(p.get("ef_current"))
+    ef_tgt = _float(p.get("ef_target"))
+    if ef_cur <= 0 and ef_tgt <= 0:
+        bits.append("emergency fund: not set up yet")
+    elif ef_tgt > 0 and ef_cur < ef_tgt:
+        bits.append("emergency fund: still building")
+    elif ef_tgt > 0:
+        bits.append("emergency fund: funded")
+    return "USER PROFILE: " + "; ".join(bits) + "." if bits else ""
 
 
 def _money_rules(profile: dict, income: float, dues: float) -> list[str]:

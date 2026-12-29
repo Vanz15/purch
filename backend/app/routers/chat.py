@@ -348,6 +348,24 @@ def _handle_pending_conversion(prompt: str, user_id: str) -> tuple[str, str, boo
     return None  # replaced by route-level logic
 
 
+def _set_transaction_wallet(user_id: str, tx_id: int, wallet_name: str) -> None:
+    """Persist the chosen wallet name on a transaction so Log shows it."""
+    if not tx_id or not wallet_name:
+        return
+    try:
+        from sqlalchemy import text as sa_text
+
+        from app.services.db_backend import get_engine
+
+        with get_engine().begin() as conn:
+            conn.execute(
+                sa_text("UPDATE transactions SET wallet = :wallet WHERE id = :id AND user_id = :uid"),
+                {"wallet": wallet_name, "id": int(tx_id), "uid": user_id},
+            )
+    except Exception as e:
+        logger.warning(f"could not save wallet on transaction {tx_id}: {e}")
+
+
 def _apply_wallet_for_tx(user_id: str, tx: dict, segment: str) -> str:
     """Detect wallet from a single segment and apply it to the transaction."""
     if not tx:
@@ -377,19 +395,7 @@ def _apply_wallet_for_tx(user_id: str, tx: dict, segment: str) -> str:
             user_id, int(match["id"]), amount, item, tx_id or None, tx_type
         )
         if updated is not None:
-            # Store wallet name on the transaction
-            if tx_id:
-                try:
-                    from app.services.db_backend import get_engine
-                    from sqlalchemy import text as sa_text
-                    engine = get_engine()
-                    with engine.begin() as conn:
-                        conn.execute(
-                            sa_text("UPDATE transactions SET wallet = :wallet WHERE id = :id AND user_id = :uid"),
-                            {"wallet": match["name"], "id": tx_id, "uid": user_id},
-                        )
-                except Exception:
-                    pass
+            _set_transaction_wallet(user_id, tx_id, str(match["name"]))
             return wallet_backend.movement_note(updated, tx_type)
 
     return ""
@@ -424,6 +430,7 @@ def _apply_wallet_for_last_tx(user_id: str, prompt: str, tx: dict) -> str:
             user_id, int(match["id"]), amount, item, tx_id or None, tx_type
         )
         if updated is not None:
+            _set_transaction_wallet(user_id, tx_id, str(match["name"]))
             return wallet_backend.movement_note(updated, tx_type)
 
     return ""  # caller parks the tx and returns wallet chips
@@ -450,6 +457,11 @@ def _default_cash_for_last_tx(user_id: str, tx: dict) -> str:
             tx_type,
         )
         if updated is not None:
+            _set_transaction_wallet(
+                user_id,
+                int(tx.get("transaction_id") or 0),
+                str(cash["name"]) if cash else "Cash",
+            )
             return wallet_backend.movement_note(updated, tx_type)
     except Exception as e:
         logger.exception(f"default cash wallet failed: {e}")
@@ -897,6 +909,10 @@ async def choose_wallet(req: ChooseWalletRequest, user_id: str = Depends(get_cur
             pending_wallet=pending,
             mood="oops",
         )
+    chosen = wallet_backend.get_wallet(user_id, int(req.wallet_id))
+    if chosen:
+        _set_transaction_wallet(user_id, int(pending.get("transaction_id") or 0), str(chosen["name"]))
+    _invalidate_analytics_cache(user_id)
     # Restate what was logged so the answer after picking a wallet is complete.
     item = str(pending.get("item") or "purchase")
     amount = float(pending.get("amount") or 0)

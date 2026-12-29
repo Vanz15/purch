@@ -92,6 +92,15 @@ def test_explainer_with_investment_question_stays_single_advice():
     assert fast_actions("alice", q) == [{"action_type": "advice", "raw_segment": q}]
 
 
+def test_personal_narration_is_chat_not_a_transaction():
+    assert _kind("I am 23 years old") == "chat"
+    assert _kind("I'm 23 years old") == "chat"
+    assert _kind("I feel stressed about money today") == "chat"
+    assert _kind("My age is 23") == "chat"
+    # real purchases still parse
+    assert _kind("coffee 150 gcash") == "log_transaction"
+
+
 def test_question_with_and_but_real_command_still_decomposes(wallets):
     # A real command mixed into a question must still go through decompose.
     assert fast_actions("alice", "what did I spend and log coffee 150 gcash") is None

@@ -8,10 +8,19 @@ export interface Category {
   monthly_limit: number;
 }
 
+export type IncomeFrequency = "monthly" | "semimonthly" | "weekly";
+export const INCOME_FREQUENCY_OPTIONS: { value: IncomeFrequency; label: string }[] = [
+  { value: "monthly", label: "Once a month" },
+  { value: "semimonthly", label: "Twice a month" },
+  { value: "weekly", label: "Weekly" },
+];
+
 export interface IncomeSource {
   name: string;
   amount: number;
   payday: number;
+  frequency?: IncomeFrequency;
+  paydays?: number[];
 }
 
 export interface Commitment {
@@ -147,7 +156,7 @@ export function normalizeProfile(raw: unknown): Profile {
   const merged: Profile = {
     ...DEFAULT_PROFILE,
     ...p,
-    paydays: Array.isArray(p.paydays) && p.paydays.length === 2 ? p.paydays : DEFAULT_PROFILE.paydays,
+    paydays: Array.isArray(p.paydays) ? p.paydays.map(Number).filter((d) => d >= 1 && d <= 31) : DEFAULT_PROFILE.paydays,
     categories: Array.isArray(p.categories) ? p.categories : [],
     commitments: Array.isArray(p.commitments) ? p.commitments : [],
     checkins: Array.isArray(p.checkins) ? p.checkins : [],
@@ -169,9 +178,18 @@ export function incomeTotal(sources: IncomeSource[]): number {
 }
 
 export function derivedPaydays(sources: IncomeSource[], fallback: number[] = [15, 30]): number[] {
-  const days = sources.map((s) => Math.round(num(s.payday))).filter((d) => d >= 1 && d <= 31);
-  if (days.length === 0) return fallback;
-  return [days[0], days[1] ?? days[0]];
+  const days = Array.from(
+    new Set(
+      sources.flatMap((s) => (Array.isArray(s.paydays) ? s.paydays : [s.payday]))
+        .map((d) => Math.round(num(d)))
+        .filter((d) => d >= 1 && d <= 31)
+    )
+  ).sort((a, b) => a - b);
+  if (days.length === 0) {
+    // Weekly pay needs no fixed day; only fall back when every source is unspecified.
+    return sources.some((s) => s.frequency === "weekly") ? [] : fallback;
+  }
+  return days.slice(0, 5);
 }
 
 /** Patch that keeps total take-home and paydays in sync with the income source list. */

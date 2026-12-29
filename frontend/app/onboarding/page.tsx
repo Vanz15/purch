@@ -5,11 +5,13 @@ import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { ReminderTimesEditor } from "@/components/ReminderTimesEditor";
+import { enablePush } from "@/lib/push";
 import {
   analyzeProfile, Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS,
-  COMMITMENT_KIND_LABEL, DEFAULT_PROFILE, HIGH_RISK_INVESTMENTS, INCOME_TYPES, INVESTMENT_OPTIONS,
-  KIND_LABEL, KINDS, LIVING_OPTIONS, Profile, RISK_LABEL, RISK_OPTIONS, IncomeSource,
-  incomeTotal, normalizeProfile, num, peso, planCapError, starterCategories, withIncomeSources,
+  COMMITMENT_KIND_LABEL, DEFAULT_PROFILE, HIGH_RISK_INVESTMENTS, INCOME_FREQUENCY_OPTIONS,
+  INCOME_TYPES, INVESTMENT_OPTIONS, IncomeFrequency, KIND_LABEL, KINDS, LIVING_OPTIONS, Profile,
+  RISK_LABEL, RISK_OPTIONS, IncomeSource, incomeTotal, normalizeProfile, num, peso, planCapError,
+  starterCategories, withIncomeSources,
 } from "@/lib/profile";
 
 const STEPS = ["You", "Income", "Spending", "Dues", "Goals", "Review"];
@@ -36,7 +38,7 @@ export default function OnboardingPage() {
         : {
             ...DEFAULT_PROFILE,
             display_name: auth.name === "there" ? "" : auth.name,
-            income_sources: [{ name: "Salary", amount: 0, payday: 15 }],
+            income_sources: [{ name: "Salary", amount: 0, payday: 15, frequency: "semimonthly" as const, paydays: [15, 30] }],
             reminder_times: ["20:00"],
           };
       setProfile(p);
@@ -57,6 +59,20 @@ export default function OnboardingPage() {
   const setSource = (i: number, p: Partial<IncomeSource>) => {
     const next = profile.income_sources.map((s, idx) => (idx === i ? { ...s, ...p } : s));
     patch(withIncomeSources(profile, next));
+  };
+  const setFrequency = (i: number, frequency: IncomeFrequency) => {
+    const s = profile.income_sources[i];
+    const existing = Array.isArray(s.paydays) && s.paydays.length ? s.paydays : [s.payday || 15, 30];
+    let days: number[] = [];
+    if (frequency === "monthly") days = [existing[0] || 15];
+    else if (frequency === "semimonthly") days = [existing[0] || 15, existing[1] || 30];
+    setSource(i, { frequency, paydays: days, payday: days[0] || 0 });
+  };
+  const setPaydayAt = (i: number, idx: number, value: number) => {
+    const s = profile.income_sources[i];
+    const days = [...(Array.isArray(s.paydays) && s.paydays.length ? s.paydays : [s.payday || 15, 30])];
+    days[idx] = Math.min(31, Math.max(0, Math.round(value)));
+    setSource(i, { paydays: days, payday: days[0] || 0, frequency: s.frequency || "semimonthly" });
   };
   const setCommitment = (i: number, p: Partial<Commitment>) => {
     setProfile((cur) => ({ ...cur, commitments: cur.commitments.map((c, idx) => (idx === i ? { ...c, ...p } : c)) }));
@@ -141,7 +157,10 @@ export default function OnboardingPage() {
         crypto_cap_pct: cryptoOn ? riskCap : 0,
       };
       if (!payload.ef_target) payload.ef_target = Math.round(num(profile.essential_spending) * 6);
+      // Ask for notification permission while finishing setup (user gesture).
+      const pushPromise = enablePush().catch(() => null);
       await api.profile.save(payload, true);
+      await pushPromise;
       router.replace("/home");
     } catch (e: any) {
       setError(String(e?.message || "Could not save your setup. Please try again.").replace(/^API \/api\/profile failed: \d+:\s*/, ""));
@@ -222,10 +241,28 @@ export default function OnboardingPage() {
                       <input className="m-input" type="number" inputMode="decimal" min={0} step="any" placeholder="estimate" value={s.amount === 0 ? "" : s.amount} onChange={(e) => setSource(i, { amount: num(e.target.value) })} />
                     </label>
                     <label className="block">
-                      <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Payday (day, optional)</span>
-                      <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder="e.g. 15" value={s.payday ? s.payday : ""} onChange={(e) => setSource(i, { payday: Math.min(31, Math.max(0, Math.round(num(e.target.value)))) })} />
+                      <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">Paid how often?</span>
+                      <select className="m-input" value={s.frequency || (s.paydays && s.paydays.length >= 2 ? "semimonthly" : "monthly")} onChange={(e) => setFrequency(i, e.target.value as IncomeFrequency)}>
+                        {INCOME_FREQUENCY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      </select>
                     </label>
                   </div>
+                  {(s.frequency || "monthly") !== "weekly" && (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {((s.frequency === "semimonthly") ? [0, 1] : [0]).map((idx) => {
+                        const days = Array.isArray(s.paydays) && s.paydays.length ? s.paydays : [s.payday || 15, 30];
+                        return (
+                          <label key={idx} className="block">
+                            <span className="mb-1 block text-[11px] font-medium text-[color:var(--purch-taupe)]">{idx === 0 ? "Payday (day)" : "Second payday (day)"}</span>
+                            <input className="m-input" type="number" inputMode="numeric" min={1} max={31} placeholder={idx === 0 ? "e.g. 15" : "e.g. 30"} value={days[idx] || ""} onChange={(e) => setPaydayAt(i, idx, num(e.target.value))} />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {(s.frequency === "weekly") && (
+                    <p className="m-0 mt-1.5 text-[11.5px] leading-relaxed text-[color:var(--purch-taupe)]">Weekly pay: around 4–5 paydays a month. No fixed day needed.</p>
+                  )}
                   {profile.income_sources.length > 1 && (
                     <button type="button" className="mt-2 px-1 py-1 text-[12px] font-semibold text-[#c2410c]" onClick={() => patch(withIncomeSources(profile, profile.income_sources.filter((_, idx) => idx !== i)))}>Remove source</button>
                   )}

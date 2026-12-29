@@ -128,6 +128,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
             "trend": [],
             "budgets": [],
             "recent": [],
+            "income_total": 0.0,
             "unavailable": True,
         }
 
@@ -143,6 +144,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
             "trend": [],
             "budgets": [],
             "recent": [],
+            "income_total": 0.0,
             "unavailable": True,
         }
     spend_filter = (
@@ -155,6 +157,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
         if supports_transaction_type(engine)
         else ""
     )
+    income_filter = " AND transaction_type = 'received'" if supports_transaction_type(engine) else " AND category = 'Income'"
 
     today = today_in_timezone("")
     current_month = today.replace(day=1)
@@ -239,6 +242,16 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                 {**window, "lim": _RECENT_LIMIT},
             ).all()
 
+            income_row = conn.execute(
+                text(
+                    "SELECT COALESCE(SUM(amount), 0) FROM transactions WHERE user_id = :uid "
+                    "AND tx_timestamp >= (:month_start)::timestamp "
+                    "AND tx_timestamp < (:month_end)::timestamp"
+                    + income_filter
+                ),
+                window,
+            ).first()
+
             # Distinct months that have transactions (for the month navigator).
             months_rows = conn.execute(
                 text(
@@ -249,11 +262,12 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
                 {"uid": user_id},
             ).all()
             available_months = [str(r[0]) for r in months_rows]
-        return kpi_row, cat_rows, trend_rows, budget_rows, recent_rows, available_months
+        return kpi_row, cat_rows, trend_rows, budget_rows, recent_rows, available_months, income_row
 
-    kpi_row, cat_rows, trend_rows, budget_rows, recent_rows, available_months = _cached_analytics(
+    kpi_row, cat_rows, trend_rows, budget_rows, recent_rows, available_months, income_row = _cached_analytics(
         user_id, year, month, _run_queries
     )
+    income_total = _to_float(income_row[0]) if income_row else 0.0
 
     # ---- KPIs ----
     month_tx_count = _to_int(kpi_row[0]) if kpi_row else 0
@@ -311,6 +325,7 @@ async def get_analytics(year: int = 0, month: int = 0, user_id: str = Depends(ge
         "budget_limit_total": budget_limit_total,
         "budget_spent_total": budget_spent_total,
         "recent": recent,
+        "income_total": income_total,
         "top_category": top_category,
         "top_category_amount": top_category_amount,
         "month_label": month_start.strftime("%B %Y"),

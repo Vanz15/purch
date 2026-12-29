@@ -38,6 +38,15 @@ def run_plan_tools(user_id: str, plan: dict) -> dict:
     if plan.get("needs_personal_data"):
         tools_used.append("personal_snapshot")
         context = personal_snapshot(user_id)
+    else:
+        # Small baseline profile (name, age, pay schedule, EF status) so the
+        # assistant can tailor tone/suggestions without loading money balances.
+        try:
+            from app.services.advisor_context import profile_card
+
+            context = profile_card(user_id) or ""
+        except Exception:
+            context = ""
 
     web_texts: list[str] = []
     sources: list[dict] = []

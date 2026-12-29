@@ -6,6 +6,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { ArrowRight } from "lucide-react";
 import { LegalModal, type LegalDoc } from "@/components/LegalModal";
+import { enablePush } from "@/lib/push";
 
 const REFERRAL_OPTIONS = [
   "Instagram",
@@ -104,6 +105,12 @@ export default function RegisterPage() {
           referral: referral || null,
         });
 
+        // Pop the browser notification permission prompt right after signup.
+        try {
+          await enablePush();
+        } catch {
+          /* notifications optional */
+        }
         router.push("/home");
       }
     } catch (err) {

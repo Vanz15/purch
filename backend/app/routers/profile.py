@@ -94,19 +94,20 @@ def _text(value: object, field: str, max_len: int) -> str:
     return " ".join(value.split())[:max_len]
 
 
+def _day(value: object, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or int(value) != value:
+        raise ValueError(f"{field} must be whole numbers 1-31")
+    if not 1 <= int(value) <= 31:
+        raise ValueError(f"{field} must be whole numbers 1-31")
+    return int(value)
+
+
 def _paydays(value: object) -> list[int]:
     if value is None:
         return [15, 30]
-    if not isinstance(value, list) or len(value) != 2:
-        raise ValueError("paydays must be two days of the month")
-    out: list[int] = []
-    for item in value:
-        if isinstance(item, bool) or not isinstance(item, (int, float)) or int(item) != item:
-            raise ValueError("paydays must be whole numbers 1-31")
-        if not 1 <= int(item) <= 31:
-            raise ValueError("paydays must be whole numbers 1-31")
-        out.append(int(item))
-    return out
+    if not isinstance(value, list) or len(value) > 5:
+        raise ValueError("paydays must be a list of at most 5 days of the month")
+    return sorted({_day(item, "paydays") for item in value})
 
 
 def clean_profile(payload: object) -> dict:
@@ -140,18 +141,30 @@ def clean_profile(payload: object) -> dict:
         sname = _text(item.get("name", ""), f"income_sources[{i}].name", 40).strip()
         if not sname:
             raise ValueError(f"income_sources[{i}].name is required")
+        raw_days = item.get("paydays")
+        if raw_days is None:
+            raw_days = [item.get("payday")] if item.get("payday") else []
+        if not isinstance(raw_days, list) or len(raw_days) > 5:
+            raise ValueError(f"income_sources[{i}].paydays must be a list of at most 5 days")
+        days = sorted({_day(d, f"income_sources[{i}].paydays") for d in raw_days if d not in (None, 0)})
+        freq = str(item.get("frequency") or "").strip().lower()
+        if freq not in ("monthly", "semimonthly", "weekly"):
+            freq = "semimonthly" if len(days) >= 2 else "monthly"
+        if freq == "weekly":
+            days = []
         sources.append({
             "name": sname,
             "amount": _number(item.get("amount", 0), f"income_sources[{i}].amount"),
-            "payday": _int(item.get("payday", 0), f"income_sources[{i}].payday", 0, 31),
+            "payday": days[0] if days else 0,
+            "paydays": days,
+            "frequency": freq,
         })
     out["income_sources"] = sources
     if sources:
         # Multiple income sources: the sum is the take-home pay; paydays come from the sources.
         out["monthly_income"] = round(sum(s["amount"] for s in sources), 2)
-        days = [s["payday"] for s in sources if 1 <= s["payday"] <= 31]
-        if days:
-            out["paydays"] = [days[0], days[1] if len(days) > 1 else days[0]]
+        days = sorted({d for s in sources for d in s["paydays"]})
+        out["paydays"] = days[:5] if days else []
     out["essential_spending"] = _number(payload.get("essential_spending", 0), "essential_spending")
     out["wants_spending"] = _number(payload.get("wants_spending", 0), "wants_spending")
     out["giving_spending"] = _number(payload.get("giving_spending", 0), "giving_spending")
