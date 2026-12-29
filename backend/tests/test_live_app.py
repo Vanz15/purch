@@ -1,0 +1,93 @@
+"""Opt-in live smoke tests against production.
+
+Run: PURCH_LIVE_TESTS=1 pytest tests/test_live_app.py -q
+Checks that the deployed backend runs live lookup + advisor for the exact
+mixed Bitcoin explainer/investment question from the app.
+"""
+import json
+import os
+import re
+import ssl
+import urllib.parse
+import urllib.request
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("PURCH_LIVE_TESTS") != "1",
+    reason="set PURCH_LIVE_TESTS=1 to hit production",
+)
+
+API = "https://purch-api.onrender.com"
+WEB = "https://the-purch.vercel.app"
+EXACT_Q = (
+    "Explain how bitcoin works and would you recommend it to my finances "
+    "investing to it given that it is low and projected to rise in 4 years?"
+)
+
+
+def _get(url: str, timeout: float = 120) -> tuple[int, str]:
+    try:
+        import certifi
+
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, headers={"User-Agent": "PurchLiveTest/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return resp.status, resp.read().decode("utf-8", "replace")
+
+
+def test_live_backend_version_and_stream_route():
+    status, body = _get(f"{API}/openapi.json", timeout=45)
+    assert status == 200
+    spec = json.loads(body)
+    assert int(str(spec["info"]["version"])) >= 27
+    assert "/api/chat/stream" in spec["paths"]
+
+
+def test_live_mixed_bitcoin_question_gets_live_price_and_sources():
+    url = f"{API}/health/web?q={urllib.parse.quote(EXACT_Q)}&advise=1"
+    status, body = _get(url, timeout=150)
+    assert status == 200
+    data = json.loads(body)
+    assert int(str(data.get("version"))) >= 27
+    assert data.get("needs_web") is True
+    preview = data.get("search_preview") or ""
+    assert "CRYPTO PRICE (live, fetched just now" in preview
+    assert "Bitcoin = $" in preview
+    sources = data.get("sources_preview") or []
+    assert any(str(s.get("url", "")).startswith("https://") for s in sources)
+    advice = data.get("advice_preview") or ""
+    assert advice.strip()
+    low = advice.lower()
+    assert "no live web results" not in low
+    assert "can't quote" not in low and "can't check online" not in low
+    m_usd = re.search(r"Bitcoin = \$([\d,]+)", preview)
+    assert m_usd, preview[:240]
+    m_php = re.search(r"₱([\d,]+)", preview)
+    assert m_usd.group(1) in advice or (m_php and m_php.group(1) in advice), advice[:600]
+
+
+def test_live_philippines_inflation_question_gets_data_and_sources():
+    q = "what is inflation now in Philippines"
+    url = f"{API}/health/web?q={urllib.parse.quote(q)}&advise=1"
+    status, body = _get(url, timeout=150)
+    assert status == 200
+    data = json.loads(body)
+    assert int(str(data.get("version"))) >= 27
+    assert data.get("needs_web") is True
+    preview = data.get("search_preview") or ""
+    assert "PHILIPPINES MACRO (World Bank" in preview or "PHILIPPINES MACRO" in preview
+    urls = [str(s.get("url", "")) for s in (data.get("sources_preview") or [])]
+    assert any("worldbank.org" in u for u in urls)
+    assert any("psa.gov.ph" in u or "bsp.gov.ph" in u for u in urls)
+    advice = (data.get("advice_preview") or "").lower()
+    assert advice.strip()
+    assert "no live data" not in advice and "couldn't check online" not in advice
+
+
+def test_live_frontend_chat_page_serves():
+    status, html = _get(f"{WEB}/chat", timeout=45)
+    assert status == 200
+    assert "<html" in html.lower()

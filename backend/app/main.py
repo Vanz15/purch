@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="026", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="027", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -149,6 +149,12 @@ _ADVICE_PROBES = {
         {"role": "user", "content": "what is the price of bitcoin right now"},
         {"role": "assistant", "content": "Can't check online right now."},
     ],
+    (
+        "explain how bitcoin works and would you recommend it to my finances "
+        "investing to it given that it is low and projected to rise in 4 years?"
+    ): [],
+    "what is inflation now in philippines": [],
+    "what is bsp policy rate now": [],
 }
 
 

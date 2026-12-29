@@ -38,10 +38,10 @@ def _open_url(req: urllib.request.Request, timeout: float):
 # questions are handled by the snapshot, so they are excluded below.
 _TRIGGER = re.compile(
     r"\b(?:latest|current(?:ly)?|today|right now|this (?:week|month|year)|202[5-9]|"
-    r"price(?:s)?|presyo|inflation (?:rate|report|figure)|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
+    r"price(?:s)?|presyo|inflation(?: rate| report| figure)?|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
     r"forecast|news|interest rate|stock price|market|bitcoin|ethereum|crypto price|"
     r"gdp|unemployment rate|economic growth|economy|cpi|lending rate|"
-    r"bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
+    r"bsp|bangko sentral|policy rate|bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
     r"contribution(?:s)? (?:rate|table|for)|tax (?:rate|bracket|table)|"
     r"electricity rate|gas price|fuel price)\b",
     re.I,
@@ -62,18 +62,22 @@ _EXPLAINER_RE = re.compile(
     re.I,
 )
 _LIVE_CUE_RE = re.compile(
-    r"\b(?:latest|current(?:ly)?|today|right now|this (?:week|month|year)|202[5-9]|"
+    r"\b(?:latest|current(?:ly)?|today|right now|now|this (?:week|month|year)|202[5-9]|"
     r"price(?:s)?|presyo|exchange rate|forex|news|forecast|interest rate|"
-    r"stock price|market|how much|inflation rate|unemployment rate|gdp|economic growth|economy|cpi|lending rate)\b",
+    r"stock price|market|how much|inflation rate|unemployment rate|gdp|economic growth|economy|cpi|lending rate|"
+    r"philippines|philippine|bsp|bangko sentral|policy rate|"
+    r"invest(?:ing|ment|ments|ed|or)?|recommend(?:ation)?|should\s+i|worth\s+it|projected|projection|"
+    r"rise|drop|crash|pump|dump|bull(?:ish)?|bear(?:ish)?|portfolio|exposure|undervalued|overvalued|"
+    r"cheap|expensive)\b",
     re.I,
 )
 # Finance topics that are externally verifiable even when the user says "my"
 # ("what is the current BDO rate for my savings?").
 _EXTERNAL_RE = re.compile(
-    r"\b(?:price(?:s)?|presyo|inflation (?:rate|report|figure)|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
+    r"\b(?:price(?:s)?|presyo|inflation(?: rate| report| figure)?|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
     r"forecast|news|interest rate|stock price|market|bitcoin|ethereum|crypto price|"
     r"gdp|unemployment rate|economic growth|economy|cpi|lending rate|"
-    r"bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
+    r"bsp|bangko sentral|policy rate|bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
     r"contribution(?:s)? (?:rate|table|for)|tax (?:rate|bracket|table)|"
     r"electricity rate|gas price|fuel price)\b",
     re.I,
@@ -139,7 +143,7 @@ _STATIC_REFERENCES = (
     (re.compile(r"\bpag-?ibig\b", re.I), "Pag-IBIG Fund — official site", "https://www.pagibigfund.gov.ph/"),
     (re.compile(r"\bphilhealth\b", re.I), "PhilHealth — official site", "https://www.philhealth.gov.ph/"),
     (re.compile(r"\bbir\b|\bincome tax\b|\btax table\b", re.I), "BIR — official site", "https://www.bir.gov.ph/"),
-    (re.compile(r"\b(?:bsp|bangko sentral|policy rate|interest rate)\b", re.I), "BSP — official site", "https://www.bsp.gov.ph/"),
+    (re.compile(r"\b(?:bsp|bangko sentral|policy rate|interest rate|inflation)\b", re.I), "BSP — monetary policy & inflation", "https://www.bsp.gov.ph/"),
     (re.compile(r"\b(?:pse|philippine stock exchange|stock market)\b", re.I), "PSE — official site", "https://www.pse.com.ph/"),
     (re.compile(r"\b(?:doe|fuel price|gas price|oil price|petroleum)\b", re.I), "DOE — oil monitor", "https://www.doe.gov.ph/oil-monitor"),
     (re.compile(r"\b(?:psa|inflation|cpi|consumer price)\b", re.I), "PSA — inflation reports", "https://psa.gov.ph/statistics/survey/consumer-price-index"),

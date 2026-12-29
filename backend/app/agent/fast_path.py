@@ -35,6 +35,17 @@ _MULTI_RE = re.compile(
     r"delete|change|update|remove|create|rename|make|put|take|spend)\b",
     re.I,
 )
+# A question with "and" ("Explain X and would you recommend it?") should stay
+# one advice call; only mixed app commands need the decompose splitter.
+_QUESTION_START_RE = re.compile(
+    r"^(?:what|why|how|is|are|does|do|did|explain|tell\s+me|which|when|where|who|would|should|could|can)\b",
+    re.I,
+)
+_APP_COMMAND_RE = re.compile(
+    r"\b(?:log|set|add|reset|empty|clear|transfer|move|delete|change|update|remove|"
+    r"create|rename|make|put|take|record|edit)\b",
+    re.I,
+)
 
 _BUDGET_SET_RE = re.compile(
     r"^(?:set|change|make|put)\s+(?:my\s+|the\s+)?([a-z][a-z &/-]{1,24}?)\s+budget\s+to\s+"
@@ -103,6 +114,8 @@ def fast_actions(user_id: str, message: str) -> list[dict] | None:
     if not text:
         return None
     if _MULTI_RE.search(text):
+        if _QUESTION_START_RE.match(text) and not _APP_COMMAND_RE.search(text):
+            return [{"action_type": "advice", "raw_segment": text}]
         return None
 
     if _ADVICE_RE.search(text):

@@ -265,6 +265,7 @@ export default function ChatPage() {
   const [hasDebitWallets, setHasDebitWallets] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
   const busyRef = useRef(false);
   const charged = useRef(false);
   const firstScroll = useRef(true);
@@ -446,17 +447,20 @@ export default function ChatPage() {
     return () => window.clearTimeout(timer);
   }, [chats, auth.ready, auth.userId, loaded]);
 
-  // Pin the thread to the newest message.
+  // Keep the newest message in view only while the reader is at the bottom.
+  // No smooth scrolling on trace updates: that kept sliding the chat down on
+  // its own while steps were streaming in.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     if (firstScroll.current) {
       firstScroll.current = false;
+      stickRef.current = true;
       el.scrollTop = el.scrollHeight;
       return;
     }
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [turns, busy, error, loaded, liveTrace, traceReady]);
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [turns, error, loaded]);
 
   // Fast replies bypass the trace: only reveal live steps after TRACE_MIN_MS.
   useEffect(() => {
@@ -658,6 +662,7 @@ export default function ChatPage() {
     const chatId = activeId;
     const history = buildHistory(turns);
     const turn: Turn = { id, versions: [{ text, time: timeNow(), answer: null }], active: 0 };
+    stickRef.current = true;
     setDraft("");
     setError("");
     begin();
@@ -689,6 +694,7 @@ export default function ChatPage() {
       active: versionIndex,
       versions: [...turn.versions, { text, time: timeNow(), answer: null }],
     };
+    stickRef.current = true;
     setError("");
     begin();
     const chatId = activeId;
@@ -848,6 +854,10 @@ export default function ChatPage() {
           )}
           <div
             ref={scrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            }}
             className="chat-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-4"
           >
             {threadLoading ? (

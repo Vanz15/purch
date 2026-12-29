@@ -84,6 +84,19 @@ def test_wallet_commands_skip_llm_entirely(wallets):
     assert _kind("send 500 to Maria") is None
 
 
+def test_explainer_with_investment_question_stays_single_advice():
+    q = (
+        "Explain how bitcoin works and would you recommend it to my finances "
+        "investing to it given that it is low and projected to rise in 4 years?"
+    )
+    assert fast_actions("alice", q) == [{"action_type": "advice", "raw_segment": q}]
+
+
+def test_question_with_and_but_real_command_still_decomposes(wallets):
+    # A real command mixed into a question must still go through decompose.
+    assert fast_actions("alice", "what did I spend and log coffee 150 gcash") is None
+
+
 def test_graph_skips_decompose_llm_on_fast_path(wallets, monkeypatch):
     import agent.graph as graph
     import agent.nodes as nodes

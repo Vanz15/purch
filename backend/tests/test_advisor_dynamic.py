@@ -20,6 +20,8 @@ def test_needs_web_only_for_time_sensitive_questions():
         "2026 SSS contribution table",
         "what is the price of bitcoin right now",
         "iPhone 17 price Philippines",
+        "what is inflation now in Philippines",
+        "what is BSP policy rate now",
     ):
         assert web_lookup.needs_web(msg), msg
 
@@ -118,6 +120,59 @@ def test_search_web_fails_soft(monkeypatch):
 
     monkeypatch.setattr(web_lookup.urllib.request, "urlopen", boom)
     assert web_lookup.search_web("anything") == ""
+
+
+MIXED_BITCOIN_QUESTION = (
+    "Explain how bitcoin works and would you recommend it to my finances "
+    "investing to it given that it is low and projected to rise in 4 years?"
+)
+
+
+def test_investment_question_with_explainer_still_needs_web():
+    assert web_lookup.needs_web(MIXED_BITCOIN_QUESTION) is True
+    assert web_lookup.resolve_query(MIXED_BITCOIN_QUESTION, []) == MIXED_BITCOIN_QUESTION
+    # Pure explainer still skips live lookup.
+    assert web_lookup.needs_web("how does bitcoin work?") is False
+
+
+def test_long_mixed_bitcoin_question_returns_live_crypto_line_and_source(monkeypatch):
+    def fake_urlopen(req, timeout=0, **kwargs):
+        if "coingecko.com" in req.full_url:
+            return _Resp(json.dumps({
+                "bitcoin": {"usd": 49000, "php": 3150000, "usd_24h_change": 1.5},
+            }).encode("utf-8"))
+        return _Resp(_rss([]))
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    bundle = web_lookup.search_web_bundle(MIXED_BITCOIN_QUESTION)
+    assert "CRYPTO PRICE (live, fetched just now; source: coingecko.com): Bitcoin = $49,000.00" in bundle["text"]
+    assert bundle["sources"][0]["url"] == "https://www.coingecko.com/"
+
+
+def test_fallback_node_passes_live_result_for_mixed_bitcoin_question(monkeypatch):
+    import agent.nodes as nodes
+
+    captured = {}
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
+    monkeypatch.setattr(
+        web_lookup,
+        "search_web_bundle",
+        lambda q: {
+            "text": "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): Bitcoin = $49,000.00",
+            "sources": [{"title": "CoinPaprika", "url": "https://coinpaprika.com/"}],
+        },
+    )
+
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured["live_web"] = live_web
+        captured["context"] = context
+        return "ok"
+
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    nodes.fallback_reply_node({"user_id": "alice", "message": MIXED_BITCOIN_QUESTION, "history": []})
+    assert "CRYPTO PRICE (live" in captured["live_web"]
+    assert "Bitcoin = $49,000.00" in captured["live_web"]
 
 
 def test_search_web_bundle_includes_live_macro_and_sources(monkeypatch):
