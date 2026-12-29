@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { X } from "lucide-react";
-import { api, TransactionRow, WalletRow } from "@/lib/api";
+import { api, TransactionRow, WalletRow, friendlyApiError } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
@@ -103,6 +103,7 @@ export default function LogPage() {
   const [wallets, setWallets] = useState<WalletRow[]>([]);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [loading, setLoading] = useState(true);
+  const [logLoaded, setLogLoaded] = useState(false);
   const [error, setError] = useState("");
 
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -191,6 +192,7 @@ export default function LogPage() {
     setTxs(merged);
     setWallets(walletList);
     setUpdatedAt(new Date());
+    setLogLoaded(true);
     writeOfflineSnapshot(userId, { transactions: merged, wallets: walletList });
     // Logging a transaction for today keeps the daily streak alive automatically.
     const today = localISODate(new Date());
@@ -220,24 +222,31 @@ export default function LogPage() {
     setLoading(true);
     setError("");
     const offlineNow = typeof navigator !== "undefined" && navigator.onLine === false;
+    const snap = readOfflineSnapshot(userId);
+
+    // Normal load: show the saved local log immediately (no empty-state flash),
+    // then refresh quietly in the background.
+    if (snap?.profile) {
+      setProfile((cur) => cur ?? snap.profile!);
+      setTxs(snap.transactions || []);
+      setWallets(snap.wallets || []);
+      if (snap.savedAt) setUpdatedAt((cur) => cur ?? new Date(snap.savedAt!));
+      setLogLoaded(true);
+    }
+
     if (offlineNow) {
-      const snap = readOfflineSnapshot(userId);
-      if (snap?.profile) {
-        setProfile(snap.profile);
-        setTxs(snap.transactions || []);
-        setWallets(snap.wallets || []);
-        setUpdatedAt(new Date(snap.savedAt || Date.now()));
-      }
       if (wantsAddFromUrl()) {
         clearAddParam();
         startAdd(snap?.profile?.categories || []);
       }
       if (!snap?.profile) {
         setError("You're offline. Connect once to load your log — you can still add an entry and it will sync later.");
+        setLogLoaded(true);
       }
       setLoading(false);
       return;
     }
+
     try {
       const res = await api.profile.get();
       if (!res.onboarding_complete) {
@@ -247,36 +256,45 @@ export default function LogPage() {
       const p = normalizeProfile(res.profile);
       setProfile(p);
       writeOfflineSnapshot(userId, { profile: p });
-      // Open the Add sheet as soon as the profile is ready — do not wait for
-      // transactions/wallets to refresh (that was the ~2s delay on +).
+      // Open the Add sheet as soon as the profile is ready — never wait for
+      // transactions/wallets just to show the form.
       if (wantsAddFromUrl()) {
         clearAddParam();
         startAdd(p.categories || []);
       }
       setLoading(false);
-      // Background: replay offline queue (if any), then load entries/wallets.
+      // Background: replay offline queue (if any), then load fresh entries.
       (async () => {
         if (readOfflineQueue(userId).length > 0) {
           await flushOfflineQueue(userId);
         }
         await refresh();
-      })().catch((e: any) => setError(String(e?.message || "Could not load your log.")));
+      })()
+        .then(() => {
+          setError((cur) => (/internet connection|can't reach/i.test(cur) ? "" : cur));
+        })
+        .catch((e: any) => {
+          setError(friendlyApiError(e, "Could not refresh your log. Showing saved data."));
+          setLogLoaded(true);
+        });
     } catch (e: any) {
-      // Network hiccup / server asleep: fall back to the local offline copy.
-      const snap = readOfflineSnapshot(userId);
-      if (snap?.profile) {
-        setProfile(snap.profile);
-        setTxs(snap.transactions || []);
-        setWallets(snap.wallets || []);
-        setUpdatedAt(new Date(snap.savedAt || Date.now()));
+      // Network hiccup / server asleep: fall back to the saved snapshot.
+      const fallback = snap ?? readOfflineSnapshot(userId);
+      const message = friendlyApiError(e, "Could not load your log.");
+      if (fallback?.profile) {
+        setProfile(fallback.profile);
+        setTxs(fallback.transactions || []);
+        setWallets(fallback.wallets || []);
+        setUpdatedAt(new Date(fallback.savedAt || Date.now()));
         if (wantsAddFromUrl()) {
           clearAddParam();
-          startAdd(snap.profile.categories || []);
+          startAdd(fallback.profile.categories || []);
         }
-        setError("Can't reach the server. Showing saved offline data — new entries sync when you're back online.");
+        setError(`${message} Showing saved data — new entries sync when you're back online.`);
       } else {
-        setError(e?.message || "Could not load your log.");
+        setError(message);
       }
+      setLogLoaded(true);
       setLoading(false);
     }
   }, [router, refresh, userId]);
@@ -294,19 +312,34 @@ export default function LogPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth.ready, loading, cats]);
 
-  // Sync queued offline entries + refresh when connection returns.
+  // Offline → online only: replay the queue + refresh quietly (no skeleton).
   useEffect(() => {
     const onSync = () => {
       if (navigator.onLine) refresh().catch(() => {});
     };
-    const onBackOnline = () => load();
+    const onBackOnline = () => {
+      if (typeof navigator === "undefined" || !navigator.onLine) return;
+      if (!profile) {
+        void load();
+        return;
+      }
+      void (async () => {
+        try {
+          if (readOfflineQueue(userId).length > 0) await flushOfflineQueue(userId);
+          await refresh();
+          setError("");
+        } catch (e: any) {
+          setError(friendlyApiError(e, "Could not refresh your log."));
+        }
+      })();
+    };
     window.addEventListener("purch:offline-sync", onSync);
     window.addEventListener("online", onBackOnline);
     return () => {
       window.removeEventListener("purch:offline-sync", onSync);
       window.removeEventListener("online", onBackOnline);
     };
-  }, [load, refresh]);
+  }, [load, profile, refresh, userId]);
 
   function openAdd() {
     startAdd(cats);
@@ -639,9 +672,34 @@ export default function LogPage() {
           <button type="button" onClick={openAdd} className="rounded-full bg-[color:var(--purch-ink)] px-4 py-2 text-[13px] font-semibold text-white">+ Add</button>
         </div>
 
-        {error && <div className="mt-5 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] text-[#dc2626]">{error}</div>}
+        {error && <div className="mt-5 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] leading-relaxed text-[#dc2626]">{error}</div>}
 
-        {txs.length === 0 ? (
+        {!logLoaded ? (
+          <div className="mt-6 flex flex-col gap-5" aria-label="Loading transactions">
+            <div>
+              <div className="mb-2 flex items-center justify-between px-1">
+                <span className="h-4 w-20 animate-pulse rounded-full bg-[#e8e8ee]" />
+                <span className="h-3 w-32 animate-pulse rounded-full bg-[#ececf1]" />
+              </div>
+              <div className="m-card px-4 py-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex-1">
+                    <div className="h-4 w-2/3 animate-pulse rounded-full bg-[#e2e2e9]" />
+                    <div className="mt-2 h-3 w-1/2 animate-pulse rounded-full bg-[#ececf1]" />
+                  </div>
+                  <div className="h-4 w-16 animate-pulse rounded-full bg-[#e2e2e9]" />
+                </div>
+                <div className="mt-4 flex items-center justify-between gap-3">
+                  <div className="flex-1">
+                    <div className="h-4 w-1/2 animate-pulse rounded-full bg-[#e2e2e9]" />
+                    <div className="mt-2 h-3 w-2/5 animate-pulse rounded-full bg-[#ececf1]" />
+                  </div>
+                  <div className="h-4 w-14 animate-pulse rounded-full bg-[#e2e2e9]" />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : txs.length === 0 ? (
           <div className="m-card mt-6 p-5 text-[14px] leading-relaxed text-[color:var(--purch-muted-ink)]">
             No transactions yet. Tap <span className="font-semibold text-[color:var(--purch-ink)]">+ Add</span> or the + button in the dock, or type “coffee 150 gcash” in Chat.
           </div>
@@ -922,9 +980,10 @@ export default function LogPage() {
                       ) : (
                         <div className="mt-2.5 flex flex-col gap-2">
                           {splits.map((s) => (
-                            <div key={s.key} className="flex items-center gap-2">
+                            <div key={s.key} className="flex w-full min-w-0 items-center gap-2">
                               <select
                                 className="m-input min-w-0 flex-1 !py-2"
+                                style={{ flex: "1 1 0%", width: "auto", minWidth: 0 }}
                                 value={s.walletId}
                                 aria-label="Split wallet"
                                 onChange={(e) => updateSplit(s.key, { walletId: e.target.value })}
@@ -935,7 +994,8 @@ export default function LogPage() {
                                 ))}
                               </select>
                               <input
-                                className="m-input w-[108px] shrink-0 !py-2 text-right"
+                                className="m-input shrink-0 !py-2 text-right"
+                                style={{ width: 92, flex: "0 0 92px", minWidth: 0 }}
                                 type="number"
                                 inputMode="decimal"
                                 min={0}

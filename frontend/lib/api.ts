@@ -146,6 +146,32 @@ async function retryFetch<T>(
   }
 }
 
+/** True when a failure looks like no internet / unreachable server. */
+export function isConnectivityError(e: unknown): boolean {
+  const msg = String((e as { message?: unknown } | null)?.message || "").toLowerCase();
+  const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+  return (
+    offline ||
+    /load failed|failed to fetch|networkerror|network request failed|fetch failed|timed out|timeout|offline|econn|network connection/.test(msg)
+  );
+}
+
+/** Turn raw fetch/API errors into a plain cause the user can act on. */
+export function friendlyApiError(e: unknown, fallback = "Something went wrong. Try again."): string {
+  const raw = String((e as { message?: unknown } | null)?.message || "").trim();
+  if (isConnectivityError(e)) {
+    const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+    return offline
+      ? "No internet connection. Check Wi-Fi or mobile data, then try again."
+      : "Can't reach the Purch server. Check your internet connection, then try again.";
+  }
+  if (!raw) return fallback;
+  if (/^API \S+ failed: 5\d\d/.test(raw)) {
+    return "The Purch server had a problem. Wait a moment and try again.";
+  }
+  return raw;
+}
+
 export interface ServerChatMeta {
   id: string;
   title: string;

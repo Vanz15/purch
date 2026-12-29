@@ -22,13 +22,15 @@ export default function OfflinePage() {
           <div className="mt-6 flex flex-col gap-2.5">
             <a
               href="/log"
-              className="inline-flex items-center justify-center rounded-full bg-[#181925] px-5 py-3 text-[14px] font-semibold text-white no-underline"
+              className="inline-flex items-center justify-center rounded-full bg-[#181925] px-5 py-3 text-[14px] font-semibold no-underline"
+              style={{ color: "#ffffff" }}
             >
               Open Log
             </a>
             <a
               href="/home"
-              className="inline-flex items-center justify-center rounded-full border border-[#e4e4ea] bg-white px-5 py-3 text-[14px] font-semibold text-[#181925] no-underline"
+              className="inline-flex items-center justify-center rounded-full border border-[#e4e4ea] bg-white px-5 py-3 text-[14px] font-semibold no-underline"
+              style={{ color: "#181925" }}
             >
               Open Home
             </a>

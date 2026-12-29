@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as Reac
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
-import { api, AnalyticsResponse, WalletRow } from "@/lib/api";
+import { api, AnalyticsResponse, WalletRow, friendlyApiError } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
@@ -69,7 +69,7 @@ export default function HomePage() {
       // Warm the cache so Log opens without a loading screen.
       api.transactions.list({ limit: 200 }).catch(() => {});
     } catch (e: any) {
-      setError(e?.message || "Could not load your dashboard.");
+      setError(friendlyApiError(e, "Could not load your dashboard."));
     } finally {
       setLoading(false);
     }
@@ -245,13 +245,20 @@ export default function HomePage() {
   }
 
   if (error) {
+    const connectionIssue = /internet connection|can't reach/i.test(error);
     return (
       <PageShell active="/home">
         <div className="m-page pt-8">
           <div className="rounded-2xl border border-[#e8e8ee] bg-white p-5">
-            <p className="m-0 text-[15px] font-semibold">Your dashboard could not load.</p>
+            <p className="m-0 text-[15px] font-semibold">
+              {connectionIssue ? "You're offline or can't reach Purch." : "Your dashboard could not load."}
+            </p>
             <p className="mt-2 text-[13px] leading-relaxed text-[#5f5f6e]">{error}</p>
-            <p className="mt-1 text-[12px] text-[#63636f]">If this is a fresh setup, the API or profile storage is not ready yet.</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-[#63636f]">
+              {connectionIssue
+                ? "This is an internet connection problem. Reconnect to Wi-Fi or mobile data, then tap Try again."
+                : "If this is a fresh setup, the API or profile storage is not ready yet. Try again in a moment."}
+            </p>
             <button onClick={load} className="m-btn mt-4">Try again</button>
           </div>
         </div>
