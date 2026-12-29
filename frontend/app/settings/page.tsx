@@ -128,7 +128,7 @@ export default function SettingsPage() {
             Pick times for a friendly reminder to log your transactions. Add more than one if you like. Reminders arrive
             as push notifications — enable notifications on each device where you want them.
           </p>
-          <div className="rounded-[26px] border border-[#e8e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(24,25,37,0.04)]">
+          <div className="w-full min-w-0 max-w-full overflow-hidden rounded-[26px] border border-[#e8e8ee] bg-white p-4 shadow-[0_8px_24px_rgba(24,25,37,0.04)]">
             <ReminderTimesEditor value={times} onChange={(next) => { setTimes(next); setSaved(""); }} disabled={saving || !profile} />
             <p className="m-0 mt-3 text-[11.5px] leading-relaxed text-[#7a7a87]">
               Times follow Philippines time (Asia/Manila). Deliveries can arrive a few minutes after the chosen time.

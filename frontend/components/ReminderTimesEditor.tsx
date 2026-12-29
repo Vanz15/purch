@@ -45,10 +45,10 @@ export function ReminderTimesEditor({
       ) : (
         <div className="flex flex-col gap-2">
           {times.map((time, index) => (
-            <div key={index} className="relative w-full min-w-0">
+            <div key={index} className="relative w-full min-w-0 max-w-full overflow-hidden rounded-[14px]">
               <input
-                className="m-input block w-full min-w-0"
-                style={{ boxSizing: "border-box", paddingRight: 52 }}
+                className="m-input block w-full min-w-0 max-w-full"
+                style={{ boxSizing: "border-box", width: "100%", maxWidth: "100%", paddingRight: 52 }}
                 type="time"
                 step={300}
                 value={time}

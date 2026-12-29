@@ -374,3 +374,8 @@
 ## 2026-12-29 — 045 Chat timeout 180s, max_tokens 1500 (v034 / SW v12)
 
 - Frontend chat + stream timeout raised 120s -> 180s. Backend advisor max_tokens raised 1400 -> 1500 (40s per attempt x2 stays within 180s). Backend version 034, SW purch-v12. Tests 160 passed, 32 skipped; frontend build passes.
+
+## 2026-12-29 — 046 Logging Activity streak pill + Settings reminder time input overflow fix (SW v13)
+
+- Logging Activity heatmap header action: warm amber pill (Flame icon + current consecutive check-in streak + "day(s) streak") on the right corner; currentStreak uses local dates, today not logged yet doesn't break streak until day ends.
+- Settings iOS overflow: ReminderTimesEditor input[type=time] was forcing rows/card wider than screen; .m-input now max-width 100%, min-width 0, box-sizing border-box; time/date/datetime inputs use appearance:none; reminder row wrapper + card overflow-hidden, min-w-0 max-w-full. Frontend build passes; SW purch-v13.

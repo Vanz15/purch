@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as ReactUIEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flame, TriangleAlert } from "lucide-react";
 import { api, AnalyticsResponse, WalletRow, friendlyApiError, peekCache } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
@@ -19,6 +19,20 @@ import { ComboChart } from "@/components/hairline/combo-chart";
 
 function localISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function currentStreak(dates: string[]): number {
+  const set = new Set(dates);
+  const now = new Date();
+  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  // Today not logged yet doesn't break the streak until the day ends.
+  if (!set.has(localISODate(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let run = 0;
+  while (set.has(localISODate(cursor))) {
+    run += 1;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return run;
 }
 
 function bestStreak(dates: string[]): number {
@@ -196,6 +210,7 @@ export default function HomePage() {
 
   const todayStr = localISODate(new Date());
   const checkins = profile?.checkins || [];
+  const streak = useMemo(() => currentStreak(checkins), [checkins]);
   const streakHistory = useMemo<StreakDay[]>(() => {
     const out: StreakDay[] = [];
     if (checkins.length === 0) return out; // no history before the first check-in
@@ -352,6 +367,15 @@ export default function HomePage() {
             title="Logging Activity"
             description="Transactions logged per day"
             locales="en-PH"
+            action={
+              <div className="flex items-center gap-1.5 rounded-full border border-[#fde3b4] bg-[#fff8ec] px-3 py-1.5 text-[12px] font-semibold text-[#92400e] shadow-[0_1px_2px_rgba(146,64,14,0.06)]">
+                <Flame size={14} className="text-[#f97316]" fill="#fb923c" aria-hidden="true" />
+                <span className="tabular-nums">{streak}</span>
+                <span className="font-medium text-[#b45309]">
+                  day{streak === 1 ? "" : "s"} streak
+                </span>
+              </div>
+            }
           />
         </section>
 
