@@ -84,6 +84,7 @@ async def lifespan(app: FastAPI):
 
             db_backend.ensure_transaction_schema()
             db_backend.ensure_wallet_sequences()
+            db_backend.ensure_wallet_entry_types()
         except Exception as e:  # pragma: no cover - never block startup
             logger.warning(f"transaction/wallet schema check skipped: {e}")
         try:
@@ -106,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="019", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="020", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

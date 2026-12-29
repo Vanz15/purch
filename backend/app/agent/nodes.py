@@ -1,9 +1,13 @@
+import logging
+
 from agent.state import AgentState
 from llm.extraction import extract_transaction
 from llm.tone import generate_comment, generate_fallback_reply, apply_budget_status_tone
 from db.models import insert_transaction, get_user_tone
 from llm.safety import looks_like_injection
 from app.services.category_resolution import resolve_category
+
+logger = logging.getLogger("purch.agent")
 
 
 def log_transaction_node(state: AgentState) -> AgentState:
@@ -315,7 +319,14 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         state["response"] = generate_fallback_reply(
             state["message"], tone, state.get("history"), context=context
         )
-    except Exception:
+    except Exception as e:
+        try:
+            from app.services.errors import classify_error
+
+            kind = classify_error(e)
+        except Exception:
+            kind = "unknown"
+        logger.exception(f"advisor reply failed ({kind}): {e}")
         state["response"] = (
             "Couldn't reach the advisor just now. Try again in a moment — "
             "or log something like “coffee 150 gcash”."

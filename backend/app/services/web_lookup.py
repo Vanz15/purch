@@ -32,6 +32,19 @@ _PERSONAL_RE = re.compile(
     r"\b(?:my|our|budget|wallet|spent|spending|left|owe|owed|balance|gcash|maya|paypal)\b",
     re.I,
 )
+# Educational explainers ("how does bitcoin work?", "what is a mutual fund?")
+# do not need live news unless they also ask about current prices/rates/news.
+_EXPLAINER_RE = re.compile(
+    r"^(?:what\s+(?:is|are)\b|how\s+(?:does|do|did)\b.*\bwork(?:s|ed)?\b|"
+    r"explain\b|tell\s+me\s+about\b|why\s+(?:does|do|is|are)\b)",
+    re.I,
+)
+_LIVE_CUE_RE = re.compile(
+    r"\b(?:latest|current(?:ly)?|today|right now|this (?:week|month|year)|202[5-9]|"
+    r"price(?:s)?|presyo|exchange rate|forex|news|forecast|interest rate|"
+    r"stock price|market|how much)\b",
+    re.I,
+)
 # Finance topics that are externally verifiable even when the user says "my"
 # ("what is the current BDO rate for my savings?").
 _EXTERNAL_RE = re.compile(
@@ -67,6 +80,8 @@ _FX_CURRENCIES = {
 def needs_web(message: str) -> bool:
     text = message or ""
     if not (_TRIGGER.search(text) or _HOW_MUCH_RE.search(text)):
+        return False
+    if _EXPLAINER_RE.search(text) and not _LIVE_CUE_RE.search(text):
         return False
     # Personal questions ("why is my budget short this month?") are answered
     # from the snapshot, not the web — unless they name an external rate/price.

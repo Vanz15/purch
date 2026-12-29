@@ -149,6 +149,54 @@ def ensure_wallet_sequences() -> bool:
         return False
 
 
+_WALLET_LEDGER_ENTRY_TYPE_SQL = """
+DO $$
+DECLARE
+  cdef text;
+BEGIN
+  SELECT pg_get_constraintdef(c.oid) INTO cdef
+  FROM pg_constraint c
+  JOIN pg_class t ON t.oid = c.conrelid
+  JOIN pg_namespace n ON n.oid = t.relnamespace
+  WHERE n.nspname = 'public'
+    AND t.relname = 'wallet_ledger'
+    AND c.conname = 'wallet_ledger_entry_type_check';
+
+  IF cdef IS NULL
+     OR strpos(cdef, 'income') = 0
+     OR strpos(cdef, 'initial') = 0
+     OR strpos(cdef, 'manual_adjustment') = 0 THEN
+    ALTER TABLE public.wallet_ledger DROP CONSTRAINT IF EXISTS wallet_ledger_entry_type_check;
+    ALTER TABLE public.wallet_ledger
+      ADD CONSTRAINT wallet_ledger_entry_type_check
+      CHECK (entry_type IN ('purchase', 'income', 'transfer_in', 'transfer_out', 'initial', 'manual_adjustment'))
+      NOT VALID;
+  END IF;
+END $$;
+"""
+
+
+def ensure_wallet_entry_types() -> bool:
+    """Widen wallet_ledger_entry_type_check to allow every ledger type the app writes.
+
+    The legacy Supabase CHECK constraint rejected 'income' (and new rows using
+    'initial' / 'manual_adjustment'), so inflows failed after the id sequence
+    fix with: violates check constraint "wallet_ledger_entry_type_check".
+    Idempotent; NOT VALID avoids scanning legacy rows. Requires table-owner rights.
+    """
+    if not USE_POSTGRES:
+        return False
+    try:
+        engine = get_engine()
+        with engine.begin() as conn:
+            conn.execute(text(_WALLET_LEDGER_ENTRY_TYPE_SQL))
+        logging.info("wallet_ledger entry_type constraint verified.")
+        return True
+    except Exception as e:
+        logging.warning(f"wallet_ledger entry_type auto-migration skipped: {e}")
+        return False
+
+
 def _normalize_transaction_type(value: object) -> str:
     tx_type = str(value or "purchase").strip().lower()
     return tx_type if tx_type in VALID_TRANSACTION_TYPES else "purchase"

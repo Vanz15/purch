@@ -498,6 +498,38 @@ def test_ensure_wallet_sequences_runs_both_do_blocks(monkeypatch):
     assert "ALTER TABLE public.wallet_ledger ALTER COLUMN id SET DEFAULT" in executed[1]
 
 
+def test_ensure_wallet_entry_types_widens_constraint(monkeypatch):
+    from app.services import db_backend
+
+    executed = []
+
+    class _Conn:
+        def execute(self, stmt):
+            executed.append(str(stmt))
+
+    class _Ctx:
+        def __enter__(self):
+            return _Conn()
+
+        def __exit__(self, *a):
+            return False
+
+    class _Engine:
+        def begin(self):
+            return _Ctx()
+
+    monkeypatch.setattr(db_backend, "USE_POSTGRES", True)
+    monkeypatch.setattr(db_backend, "get_engine", lambda: _Engine())
+    assert db_backend.ensure_wallet_entry_types() is True
+    assert len(executed) == 1
+    sql = executed[0]
+    assert "wallet_ledger_entry_type_check" in sql
+    for entry_type in ("purchase", "income", "transfer_in", "transfer_out", "initial", "manual_adjustment"):
+        assert entry_type in sql
+    assert "NOT VALID" in sql
+    assert "DROP CONSTRAINT IF EXISTS wallet_ledger_entry_type_check" in sql
+
+
 def test_transfer_validation_and_cleanup(env, monkeypatch):
     assert _status(lambda: asyncio.run(tx.create_transaction(
         tx.TransactionCreate(amount=100, transaction_type="transfer", wallet_id=1, to_wallet_id=1), user_id="alice"

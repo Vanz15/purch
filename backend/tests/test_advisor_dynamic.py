@@ -31,6 +31,8 @@ def test_needs_web_only_for_time_sensitive_questions():
         "what is my wallet balance?",
         "why is my budget short this month?",
         "what is inflation?",
+        "how does bitcoin work?",
+        "explain how bitcoin works",
     ):
         assert not web_lookup.needs_web(msg), msg
 

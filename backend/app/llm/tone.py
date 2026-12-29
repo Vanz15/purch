@@ -1,3 +1,5 @@
+import time
+
 from llm.groq_client import get_client, CONVERSATION_MODEL
 
 
@@ -178,15 +180,39 @@ def generate_fallback_reply(
         "(under about 110 words unless options need a little more).\n\n"
         f"USER SNAPSHOT:\n{snapshot}"
     )
-    response = client.chat.completions.create(
-        model=CONVERSATION_MODEL,
-        messages=[
-            {"role": "system", "content": system},
-            {"role": "user", "content": user_content(message, history)},
-        ],
-        max_tokens=280,
-    )
-    return response.choices[0].message.content.strip()
+    messages = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user_content(message, history)},
+    ]
+    # One retry with a per-attempt timeout keeps the advisor under the client's
+    # 90s budget (web lookup + 2 x 25s max). DeepSeek/OpenCode may briefly
+    # 5xx/rate-limit or return empty content on a reasoning-only finish.
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            response = client.chat.completions.create(
+                model=CONVERSATION_MODEL,
+                messages=messages,
+                max_tokens=800,
+                timeout=25.0,
+            )
+            content = ""
+            finish = None
+            choices = getattr(response, "choices", None) or []
+            if choices:
+                choice = choices[0]
+                finish = getattr(choice, "finish_reason", None)
+                msg = getattr(choice, "message", None)
+                if msg is not None:
+                    content = (getattr(msg, "content", None) or "").strip()
+            if content:
+                return content
+            last_exc = RuntimeError(f"empty advisor content (finish_reason={finish})")
+        except Exception as e:
+            last_exc = e
+        if attempt == 0:
+            time.sleep(0.6)
+    raise last_exc or RuntimeError("advisor call failed")
 
 
 def apply_budget_status_tone(factual_text: str, tone: str, pct_used: float) -> str:

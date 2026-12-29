@@ -64,6 +64,29 @@ def test_advisor_prompt_embeds_snapshot_and_advice_rules(monkeypatch):
     assert "ADVISOR" in system.upper()
 
 
+def test_advisor_retries_once_when_first_reply_is_empty(monkeypatch):
+    class _FlakyCompletions:
+        def __init__(self):
+            self.calls = 0
+
+        def create(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return SimpleNamespace(
+                    choices=[SimpleNamespace(message=SimpleNamespace(content=None), finish_reason="length")]
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="  Cold wallet safer.  "), finish_reason="stop")]
+            )
+
+    fake = SimpleNamespace(chat=SimpleNamespace(completions=_FlakyCompletions()))
+    monkeypatch.setattr(tone, "get_client", lambda: fake)
+    monkeypatch.setattr(tone.time, "sleep", lambda seconds: None)
+    out = tone.generate_fallback_reply("how does bitcoin work?", "neutral", [])
+    assert out == "Cold wallet safer."
+    assert fake.chat.completions.calls == 2
+
+
 def test_deterministic_replies_have_no_emoji(monkeypatch, tmp_path):
     from sqlalchemy import create_engine, text
 
