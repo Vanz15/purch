@@ -320,12 +320,10 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         web_block = str(result.get("web_text") or "")
         sources = list(result.get("sources") or [])
         tools_used = list(result.get("tools_used") or [])
-        activity.step(
-            "plan",
-            "Planned response",
-            f"{language} · {', '.join(tools_used) or 'no tools'}"[:90],
-            "done",
-        )
+        plan_detail = f"{language} · {', '.join(tools_used) or 'no tools'}"
+        if plan.get("fallback"):
+            plan_detail += " · keyword fallback"
+        activity.step("plan", "Planned response", plan_detail[:90], "done")
         if queries:
             activity.add_sources(sources)
             if web_block:
@@ -347,8 +345,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                     "cannot confirm it; do not guess current prices, rates, or news."
                 )
         logger.info(
-            "assistant plan: language=%s tools=%s queries=%d fallback=%s",
+            "assistant plan: language=%s personal=%s tools=%s queries=%d fallback=%s",
             language,
+            bool(plan.get("needs_personal_data")),
             ",".join(tools_used) or "none",
             len(queries),
             bool(plan.get("fallback")),

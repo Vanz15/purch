@@ -345,3 +345,10 @@
 ## 2026-12-29 — 041a Phase 1 verify: enforce planner language in reply prompt (v030)
 
 - Live Tagalog smoke test first returned English on one run: planner language was not enforced in answer prompt. fallback_reply_node now appends "REPLY LANGUAGE: filipino|taglish. Answer in natural Filipino/Taglish, not plain English." to context when planner detects Filipino/Taglish. Unit test asserts it; backend version 030.
+
+## 2026-12-29 — 042 Phase 2: golden assistant eval harness + observability; keyword lookup only on planner failure (v031)
+
+- Added tests/evals/assistant_cases.json + tests/test_assistant_eval.py: 7 golden multilingual cases (Tagalog inflation live, Taglish bitcoin advice, pure explainer no search/no personal, Tagalog budget-only personal, English greeting, mixed personal+live, empty live lookup honest). Each case asserts planner->tools privacy (snapshot call count), search queries, merged live text, language directive, sources in activity trace, and honest WEB LOOKUP note.
+- Observability: trace plan step now appends "keyword fallback" when planner fallback used; assistant plan log now includes personal=<bool>, tools, query count, fallback flag alongside language. Existing warning log when planner fails remains. Test asserts trace detail and logs.
+- Live smoke suite adds Taglish bitcoin advice query "Ok ba mag-invest sa bitcoin ngayon?" expecting live crypto price quoted + Taglish reply; /health/web advise allowlist updated.
+- Backend version 031. Tests: 154 passed, 31 skipped. Phase sequence: v028 planner, v029 tools/privacy, v030 language enforcement, v031 eval/observability.

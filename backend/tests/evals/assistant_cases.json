@@ -1,0 +1,144 @@
+[
+  {
+    "name": "tagalog_inflation_live",
+    "message": "Magkano ang inflation ngayon sa Pilipinas?",
+    "plan": {
+      "language": "filipino",
+      "needs_personal_data": false,
+      "search_queries": ["Philippines inflation rate today"]
+    },
+    "search": {
+      "Philippines inflation rate today": {
+        "text": "PHILIPPINES MACRO (World Bank, latest available): inflation 2025: 1.66%",
+        "sources": [
+          {"title": "World Bank — Philippines inflation (2025)", "url": "https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=PH"}
+        ]
+      }
+    },
+    "expect": {
+      "snapshot_calls": 0,
+      "searches": ["Philippines inflation rate today"],
+      "live_contains": ["PHILIPPINES MACRO"],
+      "context_contains": ["REPLY LANGUAGE: filipino"],
+      "sources": ["https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=PH"]
+    }
+  },
+  {
+    "name": "taglish_bitcoin_advice",
+    "message": "Ok ba mag-invest sa bitcoin ngayon?",
+    "plan": {
+      "language": "taglish",
+      "needs_personal_data": true,
+      "search_queries": ["bitcoin price today", "bitcoin news"]
+    },
+    "search": {
+      "bitcoin price today": {
+        "text": "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): Bitcoin = $49,000.00",
+        "sources": [{"title": "CoinPaprika — live crypto price", "url": "https://coinpaprika.com/"}]
+      },
+      "bitcoin news": {
+        "text": "- Bitcoin market update",
+        "sources": [{"title": "Bitcoin market update", "url": "https://news.example/btc"}]
+      }
+    },
+    "expect": {
+      "snapshot_calls": 1,
+      "searches": ["bitcoin price today", "bitcoin news"],
+      "live_contains": ["CRYPTO PRICE (live", "Bitcoin market update"],
+      "context_contains": ["CURRENT SNAPSHOT", "REPLY LANGUAGE: taglish"],
+      "sources": ["https://coinpaprika.com/", "https://news.example/btc"]
+    }
+  },
+  {
+    "name": "pure_explainer_no_search_no_personal",
+    "message": "Explain how bitcoin works",
+    "plan": {
+      "language": "english",
+      "needs_personal_data": false,
+      "search_queries": []
+    },
+    "search": {},
+    "expect": {
+      "snapshot_calls": 0,
+      "searches": [],
+      "live_contains": [],
+      "context_contains": [],
+      "sources": []
+    }
+  },
+  {
+    "name": "tagalog_personal_budget_only",
+    "message": "Magkano na ang natitira sa food budget ko?",
+    "plan": {
+      "language": "filipino",
+      "needs_personal_data": true,
+      "search_queries": []
+    },
+    "search": {},
+    "expect": {
+      "snapshot_calls": 1,
+      "searches": [],
+      "live_contains": [],
+      "context_contains": ["CURRENT SNAPSHOT", "REPLY LANGUAGE: filipino"],
+      "sources": []
+    }
+  },
+  {
+    "name": "english_greeting_no_tools",
+    "message": "Hi!",
+    "plan": {
+      "language": "english",
+      "needs_personal_data": false,
+      "search_queries": []
+    },
+    "search": {},
+    "expect": {
+      "snapshot_calls": 0,
+      "searches": [],
+      "live_contains": [],
+      "context_contains": [],
+      "sources": []
+    }
+  },
+  {
+    "name": "english_mixed_personal_and_live",
+    "message": "Should I buy bitcoin now given my budget?",
+    "plan": {
+      "language": "english",
+      "needs_personal_data": true,
+      "search_queries": ["bitcoin price today"]
+    },
+    "search": {
+      "bitcoin price today": {
+        "text": "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): Bitcoin = $49,000.00",
+        "sources": [{"title": "CoinPaprika — live crypto price", "url": "https://coinpaprika.com/"}]
+      }
+    },
+    "expect": {
+      "snapshot_calls": 1,
+      "searches": ["bitcoin price today"],
+      "live_contains": ["CRYPTO PRICE (live"],
+      "context_contains": ["CURRENT SNAPSHOT"],
+      "sources": ["https://coinpaprika.com/"]
+    }
+  },
+  {
+    "name": "empty_live_lookup_is_honest",
+    "message": "What is the latest BSP policy rate?",
+    "plan": {
+      "language": "english",
+      "needs_personal_data": false,
+      "search_queries": ["BSP policy rate today"]
+    },
+    "search": {
+      "BSP policy rate today": {"text": "", "sources": []}
+    },
+    "expect": {
+      "snapshot_calls": 0,
+      "searches": ["BSP policy rate today"],
+      "live_contains": [],
+      "context_contains": ["WEB LOOKUP", "could not check online"],
+      "sources": []
+    }
+  }
+]

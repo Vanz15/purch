@@ -114,6 +114,26 @@ def test_live_tagalog_inflation_question_gets_live_data_and_filipino_reply():
     assert any(w in low for w in (" ang ", " ng ", " sa ", "mga "))
 
 
+def test_live_taglish_bitcoin_advice_quotes_live_price():
+    q = "Ok ba mag-invest sa bitcoin ngayon?"
+    url = f"{API}/health/web?q={urllib.parse.quote(q)}&advise=1"
+    status, body = _get(url, timeout=150)
+    assert status == 200
+    data = json.loads(body)
+    assert int(str(data.get("version"))) >= 31
+    preview = data.get("search_preview") or ""
+    assert "CRYPTO PRICE (live, fetched just now" in preview
+    m_usd = re.search(r"Bitcoin = \$([\d,]+)", preview)
+    m_php = re.search(r"₱([\d,]+)", preview)
+    assert m_usd, preview[:240]
+    advice = data.get("advice_preview") or ""
+    low = advice.lower()
+    assert advice.strip()
+    assert "no live" not in low and "can't check online" not in low
+    assert m_usd.group(1) in advice or (m_php and m_php.group(1) in advice), advice[:600]
+    assert any(w in low for w in (" ang ", " ng ", " sa ", "mga ", "hindi ", "ba ")), advice[:300]
+
+
 def test_live_frontend_chat_page_serves():
     status, html = _get(f"{WEB}/chat", timeout=45)
     assert status == 200
