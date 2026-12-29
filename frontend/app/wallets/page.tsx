@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Pipette, X } from "lucide-react";
-import { api, WalletRow } from "@/lib/api";
+import { api, WalletRow, peekCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
@@ -39,20 +39,31 @@ export default function WalletsPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.wallets.list(true);
       setWallets(res.wallets || []);
       setError("");
     } catch (e: any) {
-      setError(CLEAN_ERR(e));
+      // Keep showing cached accounts if a silent refresh fails.
+      if (!silent) setError(CLEAN_ERR(e));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (auth.ready) reload();
+    if (!auth.ready) return;
+    // Paint cached wallets instantly, then refresh balances silently.
+    const cached = peekCache<{ wallets: WalletRow[] }>("wallets:true");
+    if (cached?.wallets) {
+      setWallets(cached.wallets);
+      setLoading(false);
+      void reload(true);
+    } else {
+      void reload(false);
+    }
   }, [auth.ready, reload]);
 
   const active = useMemo(() => wallets.filter((w) => !w.is_archived), [wallets]);
@@ -110,7 +121,7 @@ export default function WalletsPage() {
     try {
       if (editing?.id != null) await api.wallets.update(editing.id, body);
       else await api.wallets.create(body);
-      await reload();
+      await reload(true);
       setSheetOpen(false);
     } catch (e: any) {
       setFormError(CLEAN_ERR(e));
@@ -124,7 +135,7 @@ export default function WalletsPage() {
     setSaving(true);
     try {
       await api.wallets.archive(editing.id);
-      await reload();
+      await reload(true);
       setSheetOpen(false);
     } catch (e: any) {
       setFormError(CLEAN_ERR(e));
@@ -134,7 +145,7 @@ export default function WalletsPage() {
   }
 
   async function restore(w: WalletRow) {
-    try { await api.wallets.restore(w.id); await reload(); } catch (e: any) { setError(CLEAN_ERR(e)); }
+    try { await api.wallets.restore(w.id); await reload(true); } catch (e: any) { setError(CLEAN_ERR(e)); }
   }
 
   async function remove() {
@@ -144,7 +155,7 @@ export default function WalletsPage() {
     setSaving(true);
     try {
       await api.wallets.delete(target.id);
-      await reload();
+      await reload(true);
       setSheetOpen(false);
     } catch (e: any) {
       setFormError(CLEAN_ERR(e));

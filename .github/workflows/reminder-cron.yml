@@ -1,0 +1,21 @@
+name: Transaction Reminder Cron
+
+# Free scheduler for Purch log reminders. GitHub Actions (public repo) runs
+# this every ~5 minutes; the backend sends reminders due within the last
+# 20 minutes and dedupes per user/date/time, so delayed runs are still safe.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  run-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger due reminders
+        env:
+          REMINDER_CRON_SECRET: ${{ secrets.REMINDER_CRON_SECRET }}
+        run: |
+          curl -fsS --max-time 90 -X POST "https://purch-api.onrender.com/api/push/reminders/run" \
+            -H "Content-Type: application/json" \
+            -H "X-Cron-Secret: ${REMINDER_CRON_SECRET}" || true

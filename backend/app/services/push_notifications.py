@@ -49,6 +49,14 @@ _SCHEMA = [
     'DROP POLICY IF EXISTS "Push budget alerts: owner full access" ON public.push_budget_alerts',
     f'CREATE POLICY "Push budget alerts: owner full access" ON public.push_budget_alerts '
     f"FOR ALL USING ({_POLICY}) WITH CHECK ({_POLICY})",
+    "CREATE TABLE IF NOT EXISTS public.push_reminder_sends ("
+    "user_id text not null, remind_date text not null, remind_time text not null, "
+    "sent_at timestamptz not null default now(), "
+    "primary key (user_id, remind_date, remind_time))",
+    "ALTER TABLE public.push_reminder_sends ENABLE ROW LEVEL SECURITY",
+    'DROP POLICY IF EXISTS "Push reminder sends: owner full access" ON public.push_reminder_sends',
+    f'CREATE POLICY "Push reminder sends: owner full access" ON public.push_reminder_sends '
+    f"FOR ALL USING ({_POLICY}) WITH CHECK ({_POLICY})",
     "ALTER TABLE public.push_config ENABLE ROW LEVEL SECURITY",
 ]
 
@@ -80,16 +88,16 @@ def ensure_schema(force: bool = False) -> bool:
     with _schema_lock:
         if _schema_done and not force:
             return True
-        made = 0
+        tables_ok = True
         for stmt in _SCHEMA:
             try:
                 with eng.begin() as conn:
                     conn.execute(text(stmt))
-                made += 1
             except Exception as exc:
+                if stmt.startswith("CREATE TABLE"):
+                    tables_ok = False
                 logger.warning(f"push schema statement skipped: {exc}")
-        # Tables are statements 0/1/6; consider schema ready if those exist.
-        _schema_done = made >= 3
+        _schema_done = tables_ok
         return _schema_done
 
 
@@ -320,10 +328,10 @@ def notify_user(
 def send_test(user_id: str) -> dict:
     return notify_user(
         user_id,
-        "Purch test notification",
-        "Push notifications are working. Budget alerts will arrive like this.",
+        "Welcome Notification",
+        "You're all set! Purch will send friendly nudges for budgets and money check-ins.",
         url="/home",
-        tag="purch-test",
+        tag="purch-welcome",
     )
 
 
@@ -375,12 +383,147 @@ def notify_budget_alert(user_id: str, category: str) -> dict:
         return {"sent": 0, "skipped": True}
 
     if threshold >= 100:
-        title = f"{category} budget over limit"
-        body = f"₱{spent:,.2f} spent of ₱{limit:,.2f} — ₱{spent - limit:,.2f} over."
+        title = f"{category} Budget Over Limit"
+        body = f"You've spent ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{spent - limit:,.2f} over. Tap to review."
     else:
         left = max(0.0, limit - spent)
-        title = f"{category} budget at {round(spent / limit * 100)}%"
-        body = f"₱{spent:,.2f} spent of ₱{limit:,.2f} — ₱{left:,.2f} left this month."
+        title = f"{category} Budget at {round(spent / limit * 100)}%"
+        body = f"You've used ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{left:,.2f} left this month."
     result = notify_user(user_id, title, body, url="/home", tag=f"budget-{category}-{threshold}")
     result["threshold"] = threshold
     return result
+
+
+def _normalize_time(value: object) -> str | None:
+    raw = str(value if value is not None else "").strip()
+    parts = raw.split(":")
+    if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+        return None
+    hour, minute = int(parts[0]), int(parts[1])
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def due_reminder_times(
+    reminder_times: list,
+    tz_name: str = "Asia/Manila",
+    now_utc=None,
+    window_minutes: int = 20,
+) -> list[tuple[str, str]]:
+    """Return [(YYYY-MM-DD, HH:MM)] reminders that are due now.
+
+    A reminder is due from its scheduled local time until `window_minutes`
+    later, so a 5-minute cron can be a little late without missing it. Also
+    checks yesterday's date so 23:55 reminders still fire at 00:05.
+    """
+    from datetime import datetime, timedelta, timezone
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    try:
+        tz = ZoneInfo(tz_name or "Asia/Manila")
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("Asia/Manila")
+    if now_utc is None:
+        local_now = datetime.now(tz)
+    else:
+        if now_utc.tzinfo is None:
+            now_utc = now_utc.replace(tzinfo=timezone.utc)
+        local_now = now_utc.astimezone(tz)
+    window = max(0, int(window_minutes)) * 60
+    due: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for raw in reminder_times or []:
+        norm = _normalize_time(raw)
+        if not norm or norm in seen:
+            continue
+        seen.add(norm)
+        hour, minute = (int(x) for x in norm.split(":"))
+        for offset in (0, -1):
+            target_date = local_now.date() + timedelta(days=offset)
+            target = datetime(target_date.year, target_date.month, target_date.day, hour, minute, tzinfo=tz)
+            delta = (local_now - target).total_seconds()
+            if 0 <= delta <= window:
+                due.append((target_date.isoformat(), norm))
+                break
+    return due
+
+
+def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
+    """Send log-reminder pushes for profiles whose reminder time is due.
+
+    Safe to call repeatedly (cron + in-process loop): push_reminder_sends
+    dedupes per user/date/time so a reminder is sent at most once.
+    """
+    eng = _engine()
+    if eng is None:
+        return {"ok": True, "users": 0, "due": 0, "sent": 0, "skipped": 0}
+    ensure_schema()
+    try:
+        with eng.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT user_id, data FROM user_profiles "
+                    "WHERE onboarding_complete = true AND data ? 'reminder_times'"
+                )
+            ).all()
+    except Exception as exc:
+        logger.warning(f"reminder profile scan failed: {exc}")
+        return {"ok": True, "users": 0, "due": 0, "sent": 0, "skipped": 0}
+
+    due_jobs: list[tuple[str, str, str]] = []
+    for row in rows:
+        uid = str(row[0] or "")
+        data = row[1]
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                continue
+        if not isinstance(data, dict) or not uid:
+            continue
+        times = data.get("reminder_times")
+        if not isinstance(times, list) or not times:
+            continue
+        tz_name = str(data.get("timezone") or "Asia/Manila")
+        for remind_date, remind_time in due_reminder_times(times, tz_name, now_utc, window_minutes):
+            due_jobs.append((uid, remind_date, remind_time))
+
+    sent = skipped = 0
+    notified_users: set[tuple[str, str, str]] = set()
+    for uid, remind_date, remind_time in due_jobs:
+        if (uid, remind_date, remind_time) in notified_users:
+            continue
+        notified_users.add((uid, remind_date, remind_time))
+        if not list_subscriptions(uid):
+            skipped += 1
+            continue
+        try:
+            with eng.begin() as conn:
+                claimed = conn.execute(
+                    text(
+                        "INSERT INTO push_reminder_sends (user_id, remind_date, remind_time) "
+                        "VALUES (:uid, :d, :t) ON CONFLICT DO NOTHING RETURNING remind_time"
+                    ),
+                    {"uid": uid, "d": remind_date, "t": remind_time},
+                ).first()
+        except Exception as exc:
+            logger.warning(f"reminder dedupe failed: {exc}")
+            continue
+        if claimed is None:
+            continue
+        res = notify_user(
+            uid,
+            "Time to Log Your Transactions",
+            "Quick check-in: add today's spending so your budget stays accurate.",
+            url="/log",
+            tag=f"log-reminder-{remind_date}-{remind_time}",
+        )
+        sent += int(res.get("sent") or 0)
+    return {
+        "ok": True,
+        "users": len({u for u, _, _ in due_jobs}),
+        "due": len(due_jobs),
+        "sent": sent,
+        "skipped": skipped,
+    }

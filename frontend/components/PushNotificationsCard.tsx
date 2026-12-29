@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Bell, BellRing, Send } from "lucide-react";
+import { Bell, BellRing, Check, Send } from "lucide-react";
 import { api } from "@/lib/api";
 import {
   disablePush,
@@ -13,9 +13,9 @@ import {
 } from "@/lib/push";
 
 const SUPPORT_MESSAGE: Record<string, string> = {
-  unsupported: "This browser does not support web push. Use Chrome, Edge, or add Purch to your Home Screen on iPhone.",
-  insecure: "Push notifications need HTTPS.",
-  "not-standalone": "On iPhone/iPad, first add Purch to your Home Screen, then open the installed app and turn notifications on here.",
+  unsupported: "This browser doesn't support web push yet. Try Chrome, Edge, or add Purch to your Home Screen on iPhone.",
+  insecure: "Push notifications need a secure HTTPS connection.",
+  "not-standalone": "On iPhone and iPad, first add Purch to your Home Screen, then open the installed app and turn notifications on here.",
   "no-sw": "Service worker is unavailable in this browser.",
 };
 
@@ -73,96 +73,140 @@ export function PushNotificationsCard() {
     setError("");
     try {
       const res = await api.push.test();
-      setMessage(`Test notification sent to ${res?.sent ?? 1} device${(res?.sent ?? 1) === 1 ? "" : "s"}.`);
+      const count = res?.sent ?? 1;
+      setMessage(`Welcome Notification sent to ${count} device${count === 1 ? "" : "s"}.`);
     } catch (e: any) {
-      setError(String(e?.message || "Could not send a test notification.").replace(/^API \/api\/push[^:]*: \d+:\s*/, ""));
+      setError(String(e?.message || "Could not send the Welcome Notification.").replace(/^API \/api\/push[^:]*: \d+:\s*/, ""));
     } finally {
       setBusy(null);
     }
   }
 
+  const supported = !!support?.ok;
   const statusLabel = !support
     ? "Checking…"
     : !support.ok
-      ? "Not available here"
+      ? "Not Available Here"
       : subscribed
-        ? "On for this device"
+        ? "On for This Device"
         : permission === "denied"
-          ? "Blocked in browser"
+          ? "Blocked"
           : "Off";
+  const statusTone = !support
+    ? "bg-[#f0f0f3] text-[#5f5f6e]"
+    : !support.ok
+      ? "bg-[#f0f0f3] text-[#5f5f6e]"
+      : subscribed
+        ? "bg-[#e6f7ec] text-[#166534]"
+        : permission === "denied"
+          ? "bg-[#fff0e6] text-[#9a3412]"
+          : "bg-[#f0f0f3] text-[#5f5f6e]";
 
   return (
-    <div className="rounded-2xl border border-[#e8e8ee] bg-white p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-2.5">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#efeaff] text-[#5b4bc4]">
-            {subscribed ? <BellRing size={16} aria-hidden="true" /> : <Bell size={16} aria-hidden="true" />}
-          </span>
-          <div>
-            <div className="text-[14px] font-semibold text-[#14141f]">Push notifications</div>
-            <p className="m-0 mt-1 text-[12.5px] leading-relaxed text-[#63636f]">
-              Get a push when a category budget reaches 80% or goes over, plus a test notification. Only on devices
-              where you turn it on.
-            </p>
+    <div className="overflow-hidden rounded-[26px] border border-[#e8e8ee] bg-white shadow-[0_8px_24px_rgba(24,25,37,0.04)]">
+      <div className="bg-[linear-gradient(135deg,#f7f4ff_0%,#fffaf2_100%)] px-4 py-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-[#5b4bc4] shadow-[0_0_0_1px_#ece8fb]">
+              {subscribed ? <BellRing size={18} aria-hidden="true" /> : <Bell size={18} aria-hidden="true" />}
+            </span>
+            <div>
+              <h3 className="m-0 text-[15px] font-semibold tracking-[-0.01em] text-[#181925]">Push Notifications</h3>
+              <p className="m-0 mt-1 text-[12.5px] leading-relaxed text-[#5f5f6e]">
+                Friendly nudges for budgets and daily logging, only on the devices you choose.
+              </p>
+            </div>
           </div>
         </div>
-        <span className="shrink-0 rounded-full bg-[#f4f4f6] px-2.5 py-1 text-[11px] font-semibold text-[#5f5f6e]">
-          {statusLabel}
-        </span>
+        <div className="mt-3 flex items-center gap-2">
+          <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${statusTone}`}>{statusLabel}</span>
+          {supported && permission === "granted" && !subscribed && (
+            <span className="text-[11.5px] text-[#7a7a87]">Permission granted — finish setup below.</span>
+          )}
+        </div>
       </div>
 
-      {support && !support.ok && (
-        <p className="m-0 mt-3 rounded-xl bg-[#fff8ec] px-3 py-2 text-[12.5px] leading-relaxed text-[#92400e]">
-          {SUPPORT_MESSAGE[support.reason] || "Push notifications are not available here."}
-        </p>
-      )}
+      <div className="px-4 py-4">
+        {support && !support.ok && (
+          <div className="rounded-2xl bg-[#fff8ec] px-3.5 py-3 text-[12.5px] leading-relaxed text-[#92400e]">
+            {SUPPORT_MESSAGE[support.reason] || "Push notifications are not available on this device yet."}
+          </div>
+        )}
 
-      {support?.ok && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          {!subscribed ? (
+        {supported && !subscribed && (
+          <div className="rounded-2xl border border-[#eceaf5] bg-[#fafafa] p-3.5">
+            <div className="text-[13px] font-semibold text-[#181925]">Stay on Top of Your Money</div>
+            <p className="m-0 mt-1 text-[12.5px] leading-relaxed text-[#63636f]">
+              Turn on notifications to get a gentle heads-up when a category reaches 80% or goes over, plus reminders
+              to log your transactions at the times you choose.
+            </p>
             <button
               type="button"
               onClick={() => { void onEnable(); }}
               disabled={busy !== null || permission === "denied"}
-              className="rounded-full bg-[#181925] px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
+              className="mt-3 inline-flex items-center justify-center rounded-full bg-[#181925] px-4 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
             >
-              {busy === "enable" ? "Turning on…" : "Enable notifications"}
+              {busy === "enable" ? "Turning On…" : "Enable Notifications"}
             </button>
-          ) : (
-            <>
+          </div>
+        )}
+
+        {supported && subscribed && (
+          <>
+            <div className="flex items-start gap-2 rounded-2xl bg-[#f0fbf3] px-3.5 py-3 text-[12.5px] leading-relaxed text-[#166534]">
+              <Check size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+              <span>
+                <strong>This Device Is Connected.</strong> Budget alerts and log reminders will arrive here.
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => { void onTest(); }}
                 disabled={busy !== null}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#181925] px-4 py-2 text-[13px] font-semibold text-white disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#181925] px-4 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
               >
                 <Send size={13} aria-hidden="true" />
-                {busy === "test" ? "Sending…" : "Send test"}
+                {busy === "test" ? "Sending…" : "Send Welcome Notification"}
               </button>
               <button
                 type="button"
                 onClick={() => { void onDisable(); }}
                 disabled={busy !== null}
-                className="rounded-full border border-[#e4e4ea] bg-white px-4 py-2 text-[13px] font-semibold text-[#3c3c49] disabled:opacity-40"
+                className="rounded-full border border-[#e4e4ea] bg-white px-4 py-2.5 text-[13px] font-semibold text-[#3c3c49] disabled:opacity-40"
               >
-                {busy === "disable" ? "Turning off…" : "Turn off on this device"}
+                {busy === "disable" ? "Turning Off…" : "Turn Off on This Device"}
               </button>
-            </>
-          )}
-        </div>
-      )}
+            </div>
+          </>
+        )}
 
-      {permission === "denied" && (
-        <p className="m-0 mt-3 text-[12px] leading-relaxed text-[#92400e]">
-          Notifications are blocked for Purch. Allow them in your browser / phone settings for this site, then try again.
-        </p>
-      )}
-      {message && <p className="m-0 mt-3 text-[12.5px] leading-relaxed text-[#166534]">{message}</p>}
-      {error && <p className="m-0 mt-3 text-[12.5px] leading-relaxed text-[#b91c1c]">{error}</p>}
-      <p className="m-0 mt-3 text-[11.5px] leading-relaxed text-[#7a7a87]">
-        iPhone/iPad: notifications work only after adding Purch to your Home Screen and opening the installed app
-        (iOS 16.4+). Android/desktop: works in the browser once allowed.
-      </p>
+        {permission === "denied" && (
+          <p className="m-0 mt-3 rounded-2xl bg-[#fff8ec] px-3.5 py-2.5 text-[12px] leading-relaxed text-[#92400e]">
+            Notifications are blocked for Purch. Allow them in your browser or phone settings for this site, then try
+            again.
+          </p>
+        )}
+        {message && (
+          <p className="m-0 mt-3 rounded-2xl bg-[#f0fbf3] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#166534]">
+            {message}
+          </p>
+        )}
+        {error && (
+          <p className="m-0 mt-3 rounded-2xl bg-[#fef2f2] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-[#b91c1c]">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-4 border-t border-[#f0f0f3] pt-3">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#7a7a87]">Good to Know</div>
+          <p className="m-0 mt-1 text-[11.5px] leading-relaxed text-[#7a7a87]">
+            On iPhone and iPad, notifications work only after adding Purch to your Home Screen and opening the installed
+            app (iOS 16.4+). On Android and desktop, they work in the browser once allowed. You can turn them off on any
+            device anytime.
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

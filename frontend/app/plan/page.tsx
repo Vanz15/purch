@@ -3,14 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
-import { createClient } from "@/lib/supabase/client";
+import { api, friendlyApiError, peekCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
+import { signOutPurch } from "@/lib/signout";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-balancer";
-import { PushNotificationsCard } from "@/components/PushNotificationsCard";
-import { disablePushOnSignOut } from "@/lib/push";
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
   HIGH_RISK_INVESTMENTS, INVESTMENT_OPTIONS, IncomeSource, KINDS, KIND_LABEL, Profile, analyzeProfile,
@@ -39,18 +37,33 @@ export default function PlanPage() {
   useEffect(() => {
     if (!auth.ready) return;
     let alive = true;
+    const applyAnalytics = (a: any) => {
+      const map: Record<string, number> = {};
+      for (const c of a?.categories || []) map[String(c.category)] = Number(c.total) || 0;
+      setSpentByCat(map);
+    };
+
+    // Paint cached plan numbers immediately, then refresh silently.
+    const cp = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
+    const ca = peekCache<any>("analytics:0:0");
+    const hadCache = !!cp?.onboarding_complete;
+    if (cp?.onboarding_complete) {
+      setProfile(normalizeProfile(cp.profile));
+      setLoading(false);
+    }
+    if (ca) applyAnalytics(ca);
+
     api.profile.get().then((res) => {
       if (!alive) return;
       if (!res.onboarding_complete) { router.replace("/onboarding"); return; }
       setProfile(normalizeProfile(res.profile));
-    }).catch((e: any) => { if (alive) setError(e?.message || "Could not load your plan."); })
-      .finally(() => { if (alive) setLoading(false); });
+    }).catch((e: any) => {
+      if (alive && !hadCache) setError(friendlyApiError(e, "Could not load your plan."));
+    }).finally(() => { if (alive) setLoading(false); });
+
     // This month's actual spending per category (for the progress bars).
     api.analytics.get(0, 0).then((a: any) => {
-      if (!alive) return;
-      const map: Record<string, number> = {};
-      for (const c of a?.categories || []) map[String(c.category)] = Number(c.total) || 0;
-      setSpentByCat(map);
+      if (alive) applyAnalytics(a);
     }).catch(() => {});
     return () => { alive = false; };
   }, [auth.ready, router]);
@@ -141,9 +154,7 @@ export default function PlanPage() {
   }
 
   async function signOut() {
-    await disablePushOnSignOut();
-    await createClient().auth.signOut().catch(() => {});
-    window.location.href = "/";
+    await signOutPurch();
   }
 
   if (!auth.ready || loading) {
@@ -369,19 +380,18 @@ export default function PlanPage() {
         <button type="button" className="m-btn mt-4" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save plan"}</button>
 
         <section className="mt-6">
-          <h2 className="m-0 mb-3 text-[15px] font-semibold">Notifications</h2>
-          <PushNotificationsCard />
-        </section>
-
-        <section className="mt-6">
           <h2 className="m-0 mb-3 text-[15px] font-semibold">Account</h2>
           <div className="m-card px-2">
             <div className="m-row">
-              <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed in as</span>
+              <span className="flex-1 text-[13px] text-[color:var(--purch-muted-ink)]">Signed In As</span>
               <span className="max-w-[60%] truncate text-[13px] font-medium">{auth.email}</span>
             </div>
+            <Link href="/settings" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
+              <span className="flex-1 text-[13px] font-medium">Settings, Reminders &amp; Notifications</span>
+              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
+            </Link>
             <Link href="/install" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Install app &amp; notifications</span>
+              <span className="flex-1 text-[13px] font-medium">Install App</span>
               <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
             </Link>
             <Link href="/wallets" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>

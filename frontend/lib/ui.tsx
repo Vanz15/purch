@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
 import { OfflineSync } from "@/components/OfflineSync";
-import { disablePushOnSignOut } from "@/lib/push";
+import { signOutPurch } from "@/lib/signout";
 import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
 
 // Shared class fragments matching the Purch redesign palette + type scale.
@@ -206,11 +206,8 @@ export function PageShell({
     });
   }, []);
 
-  async function signOut() {
-    await disablePushOnSignOut();
-    const supabase = createClient();
-    await supabase.auth.signOut().catch(() => {});
-    window.location.href = "/";
+  function signOut() {
+    void signOutPurch();
   }
 
   return (
@@ -291,23 +288,27 @@ export function PageShell({
                 border: "1px solid #e8e8e8", minWidth: 160, zIndex: 50,
               }}>
                 <div style={{ padding: "8px 16px", borderBottom: "1px solid #e8e8e8" }}>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: "#181925" }}>{identity.label}</div>
-                  {identity.detail && <div style={{ fontSize: 11, color: "#999", marginTop: 2 }}>{identity.detail}</div>}
+                  <div style={{ fontSize: 10.5, fontWeight: 600, color: "#8a8a96", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                    Signed In As
+                  </div>
+                  <div style={{ fontSize: 12.5, fontWeight: 600, color: "#181925", marginTop: 3, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {identity.email || identity.label || "Account"}
+                  </div>
                 </div>
-                <Link href="/plan" style={{ display: "block", padding: "8px 16px", fontSize: 13, color: "#666" }}>
-                  Plan &amp; settings
+                <Link href="/plan" onClick={() => setMenuOpen(false)} style={{ display: "block", padding: "9px 16px", fontSize: 13, color: "#3c3c49" }}>
+                  Plan
                 </Link>
-                <Link href="/install" style={{ display: "block", padding: "8px 16px", fontSize: 13, color: "#666" }}>
-                  Install app
+                <Link href="/settings" onClick={() => setMenuOpen(false)} style={{ display: "block", padding: "9px 16px", fontSize: 13, color: "#3c3c49" }}>
+                  Settings
                 </Link>
                 <button
                   onClick={signOut}
                   style={{
-                    display: "block", width: "100%", textAlign: "left", padding: "8px 16px",
-                    fontSize: 13, color: "#666", background: "none", border: "none", cursor: "pointer",
+                    display: "block", width: "100%", textAlign: "left", padding: "9px 16px",
+                    fontSize: 13, color: "#c2410c", background: "none", border: "none", cursor: "pointer",
                   }}
                 >
-                  Sign out
+                  Sign Out
                 </button>
               </div>
             )}

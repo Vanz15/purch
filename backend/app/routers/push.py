@@ -1,7 +1,8 @@
-"""Web Push subscription + test endpoints."""
+"""Web Push subscription, test, and reminder-cron endpoints."""
 import logging
+import os
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 
 from app.deps import get_current_user_id
@@ -72,3 +73,12 @@ async def push_test(user_id: str = Depends(get_current_user_id)):
             detail="Could not deliver the test notification. Check browser notification permissions and try again.",
         )
     return {"ok": True, **result}
+
+
+@router.post("/reminders/run")
+async def push_run_reminders(x_cron_secret: str | None = Header(default=None)):
+    """Called by the free scheduler (GitHub Actions / cron) every few minutes."""
+    secret = (os.getenv("REMINDER_CRON_SECRET") or "").strip()
+    if secret and (x_cron_secret or "").strip() != secret:
+        raise HTTPException(status_code=401, detail="Invalid reminder cron secret.")
+    return push_notifications.run_due_reminders()

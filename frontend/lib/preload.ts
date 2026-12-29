@@ -2,7 +2,7 @@ import { api } from "@/lib/api";
 import { createClient } from "@/lib/supabase/client";
 
 // Routes worth warming while the launch screen writes "purch".
-const ROUTES = ["/home", "/chat", "/wallets", "/log", "/plan"];
+const ROUTES = ["/home", "/chat", "/wallets", "/log", "/plan", "/settings", "/install"];
 
 let routesWarmed = false;
 let dataWarmed = false;

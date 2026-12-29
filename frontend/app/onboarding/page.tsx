@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
+import { ReminderTimesEditor } from "@/components/ReminderTimesEditor";
 import {
   analyzeProfile, Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS,
   COMMITMENT_KIND_LABEL, DEFAULT_PROFILE, HIGH_RISK_INVESTMENTS, INCOME_TYPES, INVESTMENT_OPTIONS,
@@ -32,7 +33,12 @@ export default function OnboardingPage() {
       if (!alive) return;
       const p = res.exists
         ? normalizeProfile(res.profile)
-        : { ...DEFAULT_PROFILE, display_name: auth.name === "there" ? "" : auth.name, income_sources: [{ name: "Salary", amount: 0, payday: 15 }] };
+        : {
+            ...DEFAULT_PROFILE,
+            display_name: auth.name === "there" ? "" : auth.name,
+            income_sources: [{ name: "Salary", amount: 0, payday: 15 }],
+            reminder_times: ["20:00"],
+          };
       setProfile(p);
       if (Array.isArray(p.categories) && p.categories.length) {
         setPlanCats(p.categories);
@@ -187,6 +193,17 @@ export default function OnboardingPage() {
                 </select>
               </label>
               {numberField("People you support (dependents)", profile.dependents, (n) => patch({ dependents: Math.min(20, Math.round(n)) }), "Children or family relying on your income; 0 if none.", { inputMode: "numeric" })}
+              <div className="rounded-2xl border border-[#e8e8ee] bg-white p-4">
+                <div className="text-[15px] font-semibold">Log Reminders</div>
+                <p className="m-0 mb-3 mt-1 text-[12.5px] leading-relaxed text-[color:var(--purch-taupe)]">
+                  Optional. Choose times for a friendly push reminder to log your transactions. Add as many as you like
+                  — you can change these later in Settings.
+                </p>
+                <ReminderTimesEditor
+                  value={profile.reminder_times}
+                  onChange={(times) => patch({ reminder_times: times })}
+                />
+              </div>
             </>
           )}
 

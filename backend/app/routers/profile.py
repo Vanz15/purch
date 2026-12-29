@@ -54,6 +54,7 @@ DEFAULT_PROFILE: dict = {
     "rules_accepted": False,
     "categories": [],
     "commitments": [],
+    "reminder_times": [],
 }
 
 
@@ -181,6 +182,22 @@ def clean_profile(payload: object) -> dict:
             raise ValueError("checkins must contain YYYY-MM-DD dates")
     out["checkins"] = sorted(checkins)
     out["rules_accepted"] = bool(payload.get("rules_accepted", False))
+
+    # Optional daily log reminders (24-hour HH:MM, multiple times allowed).
+    raw_reminders = payload.get("reminder_times") or []
+    if not isinstance(raw_reminders, list) or len(raw_reminders) > 12:
+        raise ValueError("reminder_times must be a list of at most 12 times")
+    reminder_times: set[str] = set()
+    for i, value in enumerate(raw_reminders):
+        text_value = str(value if value is not None else "").strip()
+        parts = text_value.split(":")
+        if len(parts) != 2 or not parts[0].isdigit() or not parts[1].isdigit():
+            raise ValueError(f"reminder_times[{i}] must be HH:MM (24-hour)")
+        hour, minute = int(parts[0]), int(parts[1])
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            raise ValueError(f"reminder_times[{i}] must be a valid time")
+        reminder_times.add(f"{hour:02d}:{minute:02d}")
+    out["reminder_times"] = sorted(reminder_times)
 
     # Crypto is opt-in. Legacy payloads without crypto_enabled count as enabled when they set a cap.
     cap_value = _number(payload.get("crypto_cap_pct", 0), "crypto_cap_pct", maximum=100)

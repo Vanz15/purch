@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as ReactUIEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, TriangleAlert } from "lucide-react";
-import { api, AnalyticsResponse, WalletRow, friendlyApiError } from "@/lib/api";
+import { ChevronLeft, ChevronRight, ClipboardList, LogOut, Settings, TriangleAlert } from "lucide-react";
+import { api, AnalyticsResponse, WalletRow, friendlyApiError, peekCache } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
+import { signOutPurch } from "@/lib/signout";
 import { PageShell } from "@/lib/ui";
 import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
 import { SpendingRing, type SpendCategory } from "@/components/hairline/spending-ring";
@@ -49,10 +50,32 @@ export default function HomePage() {
   const slidesRef = useRef<HTMLDivElement>(null);
   const scrollTargetRef = useRef<number | null>(null);
   const SLIDE_COUNT = 2;
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+  useEffect(() => {
+    if (!profileMenuOpen) return;
+    function onDown(e: MouseEvent) {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setProfileMenuOpen(false);
+      }
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setProfileMenuOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [profileMenuOpen]);
+
+  const load = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError("");
+    }
     try {
       const [p, a, w] = await Promise.all([
         api.profile.get(),
@@ -69,14 +92,28 @@ export default function HomePage() {
       // Warm the cache so Log opens without a loading screen.
       api.transactions.list({ limit: 200 }).catch(() => {});
     } catch (e: any) {
-      setError(friendlyApiError(e, "Could not load your dashboard."));
+      // A failed silent refresh keeps the cached dashboard on screen.
+      if (!silent) setError(friendlyApiError(e, "Could not load your dashboard."));
     } finally {
       setLoading(false);
     }
   }, [router]);
 
   useEffect(() => {
-    if (auth.ready) load();
+    if (!auth.ready) return;
+    // Paint cached numbers immediately, then refresh them silently.
+    const cp = peekCache<{ profile: any; onboarding_complete: boolean }>("profile");
+    const ca = peekCache<AnalyticsResponse>("analytics:0:0");
+    const cw = peekCache<{ wallets: WalletRow[] }>("wallets:false");
+    if (cp?.onboarding_complete && ca) {
+      setProfile(normalizeProfile(cp.profile));
+      setAnalytics(ca);
+      if (cw?.wallets) setWallets(cw.wallets.filter((x) => !x.is_archived));
+      setLoading(false);
+      void load(true);
+    } else {
+      void load(false);
+    }
   }, [auth.ready, load]);
 
   // When a ring category opens, load its parts (top items) from the user's transactions.
@@ -259,7 +296,7 @@ export default function HomePage() {
                 ? "This is an internet connection problem. Reconnect to Wi-Fi or mobile data, then tap Try again."
                 : "If this is a fresh setup, the API or profile storage is not ready yet. Try again in a moment."}
             </p>
-            <button onClick={load} className="m-btn mt-4">Try again</button>
+            <button onClick={() => { void load(); }} className="m-btn mt-4">Try again</button>
           </div>
         </div>
       </PageShell>
@@ -279,14 +316,60 @@ export default function HomePage() {
     <PageShell active="/home">
       <div className="m-page">
         <header className="flex items-center justify-between">
-          <Link href="/plan" aria-label="Profile and settings" className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[16px] font-semibold text-[#2a2a35]" style={{ textDecoration: "none" }}>
-            {auth.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={auth.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
-            ) : (
-              <span className="leading-none">{initial}</span>
+          <div className="relative" ref={profileMenuRef}>
+            <button
+              type="button"
+              aria-label="Open profile menu"
+              aria-haspopup="menu"
+              aria-expanded={profileMenuOpen}
+              onClick={() => setProfileMenuOpen((v) => !v)}
+              className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border border-[#e4e4ea] bg-[#f3f3f7] text-[16px] font-semibold text-[#2a2a35]"
+            >
+              {auth.avatarUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={auth.avatarUrl} alt="" referrerPolicy="no-referrer" className="h-full w-full object-cover" />
+              ) : (
+                <span className="leading-none">{initial}</span>
+              )}
+            </button>
+            {profileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Profile menu"
+                className="absolute left-0 top-[calc(100%+8px)] z-50 w-64 overflow-hidden rounded-2xl border border-[#e8e8ee] bg-white p-1.5 shadow-[0_14px_36px_rgba(24,25,37,0.16)]"
+              >
+                <div className="px-2.5 pb-2 pt-1.5">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#7a7a87]">Signed In As</div>
+                  <div className="mt-0.5 truncate text-[13px] font-medium text-[#181925]">{auth.email || auth.name || "Account"}</div>
+                </div>
+                <div className="my-1 h-px bg-[#f0f0f3]" />
+                <Link
+                  href="/plan"
+                  role="menuitem"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-[13.5px] font-medium text-[#181925] no-underline hover:bg-[#f6f6f8]"
+                >
+                  <ClipboardList size={16} className="text-[#5f5f6e]" aria-hidden="true" /> Plan
+                </Link>
+                <Link
+                  href="/settings"
+                  role="menuitem"
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-[13.5px] font-medium text-[#181925] no-underline hover:bg-[#f6f6f8]"
+                >
+                  <Settings size={16} className="text-[#5f5f6e]" aria-hidden="true" /> Settings
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setProfileMenuOpen(false); void signOutPurch(); }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left text-[13.5px] font-medium text-[#c2410c] hover:bg-[#fff5f2]"
+                >
+                  <LogOut size={16} aria-hidden="true" /> Sign Out
+                </button>
+              </div>
             )}
-          </Link>
+          </div>
           <span className="text-[13px] font-medium text-[#63636f]">{dateLine}</span>
         </header>
 

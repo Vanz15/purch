@@ -80,7 +80,7 @@ export function InstallHelp() {
             <Smartphone size={20} aria-hidden="true" />
           </div>
           <h1 className="mt-4 text-[28px] font-semibold leading-tight tracking-[-0.03em] text-[#181925]">
-            Install Purch on your phone
+            Install Purch on Your Phone
           </h1>
           <p className="mt-2 text-[14px] leading-relaxed text-[#55555f]">
             Add Purch to your Home Screen and it opens full-screen with the pouch icon — like an app, without the App
@@ -149,7 +149,7 @@ export function InstallHelp() {
           <div className="mt-7 grid gap-3">
             <div className="rounded-2xl border border-[#e8e8ee] bg-[#fafafa] p-4">
               <div className="flex items-center gap-2 text-[14px] font-semibold text-[#14141f]">
-                <WifiOff size={16} className="text-[#5b4bc4]" aria-hidden="true" /> Offline use
+                <WifiOff size={16} className="text-[#5b4bc4]" aria-hidden="true" /> Offline Use
               </div>
               <p className="m-0 mt-1.5 text-[12.5px] leading-relaxed text-[#63636f]">
                 No signal? You can still add new transactions in <strong>Log</strong> — they are saved on this device
@@ -162,7 +162,7 @@ export function InstallHelp() {
 
             <div className="rounded-2xl border border-[#e8e8ee] bg-[#fafafa] p-4">
               <div className="flex items-center gap-2 text-[14px] font-semibold text-[#14141f]">
-                <Bell size={16} className="text-[#5b4bc4]" aria-hidden="true" /> Install first, then log in
+                <Bell size={16} className="text-[#5b4bc4]" aria-hidden="true" /> Install First, Then Log In
               </div>
               <p className="m-0 mt-1.5 text-[12.5px] leading-relaxed text-[#63636f]">
                 On iPhone, the Home Screen app keeps its own storage separate from Safari. Install first and sign in

@@ -45,4 +45,19 @@ create policy "Push budget alerts: owner full access" on public.push_budget_aler
     using (coalesce(auth.jwt() ->> 'email', auth.uid()::text) = user_id)
     with check (coalesce(auth.jwt() ->> 'email', auth.uid()::text) = user_id);
 
+create table if not exists public.push_reminder_sends (
+    user_id text not null,
+    remind_date text not null,
+    remind_time text not null,
+    sent_at timestamptz not null default now(),
+    primary key (user_id, remind_date, remind_time)
+);
+
+alter table public.push_reminder_sends enable row level security;
+drop policy if exists "Push reminder sends: owner full access" on public.push_reminder_sends;
+create policy "Push reminder sends: owner full access" on public.push_reminder_sends
+    for all
+    using (coalesce(auth.jwt() ->> 'email', auth.uid()::text) = user_id)
+    with check (coalesce(auth.jwt() ->> 'email', auth.uid()::text) = user_id);
+
 alter table public.push_config enable row level security;

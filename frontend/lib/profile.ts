@@ -48,6 +48,8 @@ export interface Profile {
   rules_accepted: boolean;
   categories: Category[];
   commitments: Commitment[];
+  /** Daily push reminder times in 24h "HH:MM" (Philippines time). */
+  reminder_times: string[];
 }
 
 export interface ProfileResponse {
@@ -82,6 +84,7 @@ export const DEFAULT_PROFILE: Profile = {
   rules_accepted: false,
   categories: [],
   commitments: [],
+  reminder_times: [],
 };
 
 export const KIND_LABEL: Record<CategoryKind, string> = { need: "Need", want: "Want", giving: "Giving" };
@@ -124,6 +127,21 @@ export const INVESTMENT_OPTIONS: { value: string; label: string }[] = [
 export const INVESTMENT_LABEL: Record<string, string> = Object.fromEntries(INVESTMENT_OPTIONS.map((o) => [o.value, o.label]));
 export const HIGH_RISK_INVESTMENTS = ["crypto", "stocks"];
 
+/** Clean, dedupe, and sort reminder times as 24-hour "HH:MM" strings. */
+export function normalizeReminderTimes(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set<string>();
+  for (const item of list) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(item ?? "").trim());
+    if (!m) continue;
+    const h = Number(m[1]);
+    const min = Number(m[2]);
+    if (h < 0 || h > 23 || min < 0 || min > 59) continue;
+    seen.add(`${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`);
+  }
+  return Array.from(seen).sort();
+}
+
 export function normalizeProfile(raw: unknown): Profile {
   const p = (raw && typeof raw === "object" ? raw : {}) as Partial<Profile>;
   const merged: Profile = {
@@ -133,6 +151,7 @@ export function normalizeProfile(raw: unknown): Profile {
     categories: Array.isArray(p.categories) ? p.categories : [],
     commitments: Array.isArray(p.commitments) ? p.commitments : [],
     checkins: Array.isArray(p.checkins) ? p.checkins : [],
+    reminder_times: normalizeReminderTimes(p.reminder_times),
   };
   if (typeof p.crypto_enabled !== "boolean") merged.crypto_enabled = num(p.crypto_cap_pct) > 0;
   merged.income_sources = Array.isArray(p.income_sources) ? p.income_sources : [];

@@ -347,6 +347,18 @@ export function invalidateClientCache() {
   inFlight.clear();
 }
 
+/**
+ * Synchronous read of a previously fetched response (up to 24h old) so pages
+ * can paint cached numbers instantly, then refresh them silently in the
+ * background via the normal api call. Never used for offline-only flows.
+ */
+export function peekCache<T = any>(key: string, maxAgeMs = 24 * 60 * 60 * 1000): T | undefined {
+  const hit = readCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > maxAgeMs) return undefined;
+  return hit.data as T;
+}
+
 function after<T>(promise: Promise<T>, ...prefixes: string[]): Promise<T> {
   return promise.then((res) => {
     invalidateRead(...prefixes);

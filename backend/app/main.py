@@ -7,6 +7,7 @@
   app.services.bootstrap) and the DB is bootstrapped once at startup via
   the lifespan handler — not as an import side effect.
 """
+import asyncio
 import logging
 import os
 import sys
@@ -49,10 +50,33 @@ if not ALLOWED_ORIGINS:
     ]
 
 
+async def _reminder_loop():
+    """Send due log reminders while the instance is awake (best effort).
+
+    Render free sleeps when idle, so the GitHub Actions cron hits
+    /api/push/reminders/run as the reliable wake-up path. Dedupe in
+    push_reminder_sends makes both callers safe together.
+    """
+    from app.services import push_notifications
+
+    while True:
+        try:
+            await asyncio.to_thread(push_notifications.run_due_reminders)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # pragma: no cover - defensive
+            logger.warning(f"reminder loop iteration failed: {e}")
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            raise
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Bootstrapping Purch backend...")
     bootstrap.bootstrap()
+    reminder_task = None
     if bootstrap.is_postgres():
         logger.info("Postgres/Supabase backend active.")
         try:
@@ -67,12 +91,21 @@ async def lifespan(app: FastAPI):
             push_notifications.ensure_schema()
         except Exception as e:  # pragma: no cover - never block startup
             logger.warning(f"push schema check skipped: {e}")
+        reminder_task = asyncio.create_task(_reminder_loop())
     else:
         logger.warning("Postgres not configured — SQLite fallback / degraded mode.")
-    yield
+    try:
+        yield
+    finally:
+        if reminder_task is not None:
+            reminder_task.cancel()
+            try:
+                await reminder_task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
-app = FastAPI(title="Purch API", version="015", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="016", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
