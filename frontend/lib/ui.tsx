@@ -68,12 +68,14 @@ export function Brand({
   return (
     <div className="flex items-center gap-2">
       {mark && (
-        <span
-          className="flex h-7 w-7 items-center justify-center rounded-lg font-sans font-bold text-[15px]"
-          style={{ background: C.ink, color: C.gold }}
-        >
-          P
-        </span>
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src="/icon-192.png"
+          alt=""
+          width={28}
+          height={28}
+          className="h-7 w-7 rounded-lg object-cover"
+        />
       )}
       <span
         className={`${sizeCls} font-semibold`}
@@ -230,9 +232,14 @@ export function PageShell({
         }}>
           {/* Logo */}
           <Link href="/home" aria-label="Go to Home" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
-            <div style={{ width: 28, height: 28, borderRadius: "50%", background: "#fff", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <span style={{ fontSize: 14, fontWeight: 700, color: "#7C6EDC", fontFamily: "'Playfair Display', Georgia, serif" }}>P</span>
-            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icon-192.png"
+              alt="Purch"
+              width={28}
+              height={28}
+              style={{ width: 28, height: 28, borderRadius: "50%", display: "block", background: "#fff" }}
+            />
           </Link>
 
           {/* Nav links — icons only on small screens, icons+text on sm+ */}

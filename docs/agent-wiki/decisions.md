@@ -242,3 +242,12 @@
 - Instant cached navigation: Home/Plan/Settings/Wallets lazy-init state synchronously from peekCache (SSR safe because server cache is empty), so Plan/Settings → Home paints full content immediately, no skeleton. Home effect refreshes silently. Settings prewarms analytics + wallets cache for Home. Wallets falls back to wallets:false cache. api.profile.save is write-through: updates profile cache with saved data instead of clearing it (analytics kept), so Home/Plan stay instant after saving. Wallets silent reload.
 - Notes/toasts: Settings saved/error, Plan saved/error, Wallets error, and Log page error auto-clear after 5s when a profile is loaded; ToastProvider already auto-dismisses at 5s. Sync pending banner stays while pending.
 - SW cache bumped purch-v6. Backend unchanged (111 passed, 25 skipped; live v018). Frontend build passes; deploy via Vercel. If pending row persists after reopening app, the new banner shows why.
+
+## 2026-12-29 — 029 Wallet id sequence fix (v019), wallet sections split, mascot branding, legal modal, trimmed landing nav
+
+- Pending sync root cause: live Supabase `wallets.id` and `wallet_ledger.id` were `integer NOT NULL` with no default/sequence, so `apply_transaction` ledger INSERT failed and every replay returned 500 "Could not update the account balance. Nothing was saved." Backend `db_backend.ensure_wallet_sequences()` runs idempotent DO blocks at startup (lifespan, after `ensure_transaction_schema()`): creates `wallets_id_seq` / `wallet_ledger_id_seq`, `setval(MAX(id)+1)`, sets DEFAULT, OWNED BY. Added manual SQL `docs/migrations/2026-12-30_wallet_id_sequences.sql`. Backend version bumped 018 -> 019. Test added; backend 112 passed, 25 skipped.
+- Wallets page sections split: Cash, Bank & E-Wallets, Savings, Owed to You, Debts. (Bank & E-Wallets includes Bank + Other; Debts includes Debt + Loan.)
+- Landing nav now only Features + How it works; Legal and Contact remain in footer only.
+- Branding: `/icon-192.png` pouch mascot now shown beside "Purch" in landing navbar/footer brand, login, register, app topnav/Brand mark. Removed "P"/text-only logo.
+- Legal: content extracted to `components/LegalContent.tsx`; `/legal/terms` page renders it; new `components/LegalModal.tsx` (Terms/Privacy tabs, sticky header, scroll lock, Escape close) opened from register page instead of navigating away. Terms checkbox logic unchanged.
+- Frontend build passes. Frontend deploy via Vercel; backend v019 requires manual Render deploy (or run migration SQL in Supabase if API role lacks DDL).

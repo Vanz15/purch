@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { ArrowRight } from "lucide-react";
+import { LegalModal, type LegalDoc } from "@/components/LegalModal";
 
 const REFERRAL_OPTIONS = [
   "Instagram",
@@ -21,6 +22,7 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [referral, setReferral] = useState("");
   const [agreed, setAgreed] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const TERMS_ERROR = "Please read and agree to the Terms & Conditions and Privacy Policy to continue.";
@@ -135,18 +137,20 @@ export default function RegisterPage() {
       <div className="w-full max-w-[400px]">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block">
+          <Link href="/" className="inline-flex items-center gap-2.5" aria-label="Purch home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon-192.png" alt="" width={48} height={48} className="h-12 w-12 rounded-2xl shadow-[0_6px_18px_rgba(91,75,196,0.2)]" />
             <span
               style={{
                 fontFamily: "'Playfair Display', Georgia, serif",
-                fontWeight: 600,
+                fontWeight: 700,
                 fontStyle: "italic",
-                fontSize: 28,
+                fontSize: 30,
                 color: "#171717",
-                letterSpacing: "-0.02em",
+                letterSpacing: "-0.03em",
               }}
             >
-              purch
+              Purch
             </span>
           </Link>
         </div>
@@ -331,23 +335,21 @@ export default function RegisterPage() {
                 <label htmlFor="agree-terms" className="cursor-pointer">
                   I have read and agree to the{" "}
                 </label>
-                <Link
-                  href="/legal/terms#terms"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("terms")}
                   style={{ color: "#5b4bc4", fontWeight: 600, textDecoration: "underline" }}
                 >
                   Terms &amp; Conditions
-                </Link>{" "}
+                </button>{" "}
                 and consent to the processing of my personal data under the{" "}
-                <Link
-                  href="/legal/terms#privacy"
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => setLegalDoc("privacy")}
                   style={{ color: "#5b4bc4", fontWeight: 600, textDecoration: "underline" }}
                 >
                   Privacy Policy
-                </Link>
+                </button>
                 .
               </div>
             </div>
@@ -422,6 +424,9 @@ export default function RegisterPage() {
           </p>
         </div>
       </div>
+      {legalDoc && (
+        <LegalModal doc={legalDoc} onChangeDoc={setLegalDoc} onClose={() => setLegalDoc(null)} />
+      )}
     </div>
   );
 }

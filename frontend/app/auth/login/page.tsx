@@ -82,18 +82,20 @@ export default function LoginPage() {
       <div className="w-full max-w-[400px]">
         {/* Logo */}
         <div className="text-center mb-8">
-          <Link href="/" className="inline-block">
+          <Link href="/" className="inline-flex items-center gap-2.5" aria-label="Purch home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon-192.png" alt="" width={48} height={48} className="h-12 w-12 rounded-2xl shadow-[0_6px_18px_rgba(91,75,196,0.2)]" />
             <span
               style={{
                 fontFamily: "'Playfair Display', Georgia, serif",
-                fontWeight: 600,
+                fontWeight: 700,
                 fontStyle: "italic",
-                fontSize: 28,
+                fontSize: 30,
                 color: "#171717",
-                letterSpacing: "-0.02em",
+                letterSpacing: "-0.03em",
               }}
             >
-              purch
+              Purch
             </span>
           </Link>
         </div>

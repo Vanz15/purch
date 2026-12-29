@@ -91,8 +91,10 @@ export default function WalletsPage() {
   const customColorSelected = !WALLET_PALETTE.some((hex) => hex.toLowerCase() === color.toLowerCase());
 
   const sections = [
-    { key: "cash", title: "Cash & savings", types: ["Cash", "Bank", "Savings", "Other"] },
-    { key: "lent", title: "Owed to you", types: ["Lent"] },
+    { key: "cash", title: "Cash", types: ["Cash"] },
+    { key: "bank", title: "Bank & E-Wallets", types: ["Bank", "Other"] },
+    { key: "savings", title: "Savings", types: ["Savings"] },
+    { key: "lent", title: "Owed to You", types: ["Lent"] },
     { key: "debt", title: "Debts", types: ["Debt", "Loan"] },
   ];
 

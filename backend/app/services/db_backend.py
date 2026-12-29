@@ -94,6 +94,61 @@ def ensure_transaction_schema() -> bool:
         return False
 
 
+_WALLET_SEQ_SQL = [
+    """
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'wallets' AND column_name = 'id'
+          AND (is_identity = 'YES' OR column_default IS NOT NULL)
+      ) THEN
+        CREATE SEQUENCE IF NOT EXISTS public.wallets_id_seq;
+        PERFORM setval('public.wallets_id_seq', COALESCE((SELECT MAX(id) FROM public.wallets), 0) + 1, false);
+        ALTER TABLE public.wallets ALTER COLUMN id SET DEFAULT nextval('public.wallets_id_seq');
+        ALTER SEQUENCE public.wallets_id_seq OWNED BY public.wallets.id;
+      END IF;
+    END $$;
+    """,
+    """
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'wallet_ledger' AND column_name = 'id'
+          AND (is_identity = 'YES' OR column_default IS NOT NULL)
+      ) THEN
+        CREATE SEQUENCE IF NOT EXISTS public.wallet_ledger_id_seq;
+        PERFORM setval('public.wallet_ledger_id_seq', COALESCE((SELECT MAX(id) FROM public.wallet_ledger), 0) + 1, false);
+        ALTER TABLE public.wallet_ledger ALTER COLUMN id SET DEFAULT nextval('public.wallet_ledger_id_seq');
+        ALTER SEQUENCE public.wallet_ledger_id_seq OWNED BY public.wallet_ledger.id;
+      END IF;
+    END $$;
+    """,
+]
+
+
+def ensure_wallet_sequences() -> bool:
+    """Ensure wallets.id and wallet_ledger.id have working default sequences.
+
+    The live Supabase tables were created without defaults on these id columns,
+    so INSERTs that omit id failed (wallet save/apply_transaction). Idempotent:
+    only adds a sequence + default when missing. Requires table-owner rights.
+    """
+    if not USE_POSTGRES:
+        return False
+    try:
+        engine = get_engine()
+        for stmt in _WALLET_SEQ_SQL:
+            with engine.begin() as conn:
+                conn.execute(text(stmt))
+        logging.info("wallet id sequences verified (wallets, wallet_ledger).")
+        return True
+    except Exception as e:
+        logging.warning(f"wallet sequence auto-migration skipped: {e}")
+        return False
+
+
 def _normalize_transaction_type(value: object) -> str:
     tx_type = str(value or "purchase").strip().lower()
     return tx_type if tx_type in VALID_TRANSACTION_TYPES else "purchase"

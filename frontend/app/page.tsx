@@ -25,8 +25,6 @@ const V = {
 const NAV_LINKS = [
   { label: "Features", href: "#features" },
   { label: "How it works", href: "#how-it-works" },
-  { label: "Legal", href: "/legal/terms" },
-  { label: "Contact", href: "#footer" },
 ];
 
 const FEATURES = [
@@ -173,24 +171,16 @@ function Navbar() {
           maxWidth: "100%",
         }}
       >
-        <Link href="/" aria-label="Purch home" style={{ display: "flex", alignItems: "center", textDecoration: "none", marginRight: 8 }}>
-          <span
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: "50%",
-              background: "#fff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: 14,
-              fontWeight: 700,
-              color: V.lavender,
-              fontFamily: "'Playfair Display', Georgia, serif",
-            }}
-          >
-            P
-          </span>
+        <Link href="/" aria-label="Purch home" style={{ display: "flex", alignItems: "center", gap: 8, textDecoration: "none", marginRight: 8 }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/icon-192.png"
+            alt=""
+            width={30}
+            height={30}
+            style={{ width: 30, height: 30, borderRadius: "50%", display: "block", background: "#fff" }}
+          />
+          <span style={{ fontSize: 15, fontWeight: 700, color: "#fff", letterSpacing: "-0.02em" }}>Purch</span>
         </Link>
 
         <div className="hidden md:flex items-center gap-1">
@@ -588,20 +578,30 @@ export default function LandingPage() {
         <div style={{ maxWidth: 1120, margin: "0 auto" }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 40, marginBottom: 40 }}>
             <div style={{ maxWidth: 320 }}>
-              <span
-                style={{
-                  fontFamily: "'Playfair Display', Georgia, serif",
-                  fontWeight: 600,
-                  fontStyle: "italic",
-                  fontSize: 22,
-                  background: "linear-gradient(135deg, #7c6edc, #8575e8)",
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                  letterSpacing: "-0.02em",
-                }}
-              >
-                purch
-              </span>
+              <div style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/icon-192.png"
+                  alt=""
+                  width={34}
+                  height={34}
+                  style={{ width: 34, height: 34, borderRadius: 12, display: "block", boxShadow: "0 4px 12px rgba(91,75,196,0.18)" }}
+                />
+                <span
+                  style={{
+                    fontFamily: "'Playfair Display', Georgia, serif",
+                    fontWeight: 700,
+                    fontStyle: "italic",
+                    fontSize: 24,
+                    background: "linear-gradient(135deg, #5b4bc4, #8575e8)",
+                    WebkitBackgroundClip: "text",
+                    WebkitTextFillColor: "transparent",
+                    letterSpacing: "-0.02em",
+                  }}
+                >
+                  Purch
+                </span>
+              </div>
               <p style={{ fontSize: 12.5, lineHeight: 1.6, color: V.ash, marginTop: 8 }}>
                 Created by Aivann Herald Martinez. Built for Filipino money habits.
               </p>

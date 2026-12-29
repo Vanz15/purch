@@ -470,6 +470,34 @@ def test_ensure_transaction_schema_runs_idempotent_alters(monkeypatch):
     assert "ADD COLUMN IF NOT EXISTS wallet" in executed[1]
 
 
+def test_ensure_wallet_sequences_runs_both_do_blocks(monkeypatch):
+    from app.services import db_backend
+
+    executed = []
+
+    class _Conn:
+        def execute(self, stmt):
+            executed.append(str(stmt))
+
+    class _Ctx:
+        def __enter__(self):
+            return _Conn()
+
+        def __exit__(self, *a):
+            return False
+
+    class _Engine:
+        def begin(self):
+            return _Ctx()
+
+    monkeypatch.setattr(db_backend, "USE_POSTGRES", True)
+    monkeypatch.setattr(db_backend, "get_engine", lambda: _Engine())
+    assert db_backend.ensure_wallet_sequences() is True
+    assert len(executed) == 2
+    assert "wallets_id_seq" in executed[0] and "wallet_ledger_id_seq" in executed[1]
+    assert "ALTER TABLE public.wallet_ledger ALTER COLUMN id SET DEFAULT" in executed[1]
+
+
 def test_transfer_validation_and_cleanup(env, monkeypatch):
     assert _status(lambda: asyncio.run(tx.create_transaction(
         tx.TransactionCreate(amount=100, transaction_type="transfer", wallet_id=1, to_wallet_id=1), user_id="alice"
