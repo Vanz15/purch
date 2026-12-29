@@ -77,8 +77,14 @@ async def push_test(user_id: str = Depends(get_current_user_id)):
 
 @router.post("/reminders/run")
 async def push_run_reminders(x_cron_secret: str | None = Header(default=None)):
-    """Called by the free scheduler (GitHub Actions / cron) every few minutes."""
+    """Called by the free scheduler (GitHub Actions / pg_cron / cron-job) every minute."""
     secret = (os.getenv("REMINDER_CRON_SECRET") or "").strip()
     if secret and (x_cron_secret or "").strip() != secret:
         raise HTTPException(status_code=401, detail="Invalid reminder cron secret.")
     return push_notifications.run_due_reminders()
+
+
+@router.get("/reminders/run")
+async def push_run_reminders_get(x_cron_secret: str | None = Header(default=None)):
+    """Same as POST so simple GET-only cron services work too."""
+    return await push_run_reminders(x_cron_secret=x_cron_secret)

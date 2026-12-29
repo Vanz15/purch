@@ -67,7 +67,7 @@ async def _reminder_loop():
         except Exception as e:  # pragma: no cover - defensive
             logger.warning(f"reminder loop iteration failed: {e}")
         try:
-            await asyncio.sleep(60)
+            await asyncio.sleep(20)
         except asyncio.CancelledError:
             raise
 
@@ -105,7 +105,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="017", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="018", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

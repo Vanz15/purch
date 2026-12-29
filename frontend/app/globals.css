@@ -295,19 +295,25 @@ html {
 input, textarea, select { font-size: 16px; }
 button, a, [role="button"] { touch-action: manipulation; }
 button, [role="button"] { -webkit-user-select: none; user-select: none; }
-.purch-main { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
+/* App pages scroll inside main; the dock sits in normal flow at the bottom
+   of the viewport, so it can never float mid-page on iOS Safari. */
+.purch-main {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
 
 /* ---- Mobile dock (reference: dark bottom bar, centered white "+") ---- */
 .purch-mobile-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  margin-left: auto;
-  margin-right: auto;
-  z-index: 60;
+  position: relative;
+  z-index: 40;
+  flex-shrink: 0;
   width: 100%;
   max-width: 520px;
+  margin-left: auto;
+  margin-right: auto;
   display: flex;
   align-items: center;
   justify-content: space-around;
@@ -319,7 +325,7 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
 }
 @media (min-width: 640px) {
   .purch-mobile-dock {
-    bottom: 14px;
+    margin-bottom: 14px;
     border-radius: 9999px;
     padding-bottom: 6px;
     box-shadow: 0 10px 34px rgba(0, 0, 0, 0.28);
