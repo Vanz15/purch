@@ -120,6 +120,42 @@ def test_search_web_fails_soft(monkeypatch):
     assert web_lookup.search_web("anything") == ""
 
 
+def test_search_web_bundle_includes_live_macro_and_sources(monkeypatch):
+    monkeypatch.setattr(web_lookup, "_macro_cache", {})
+
+    def fake_urlopen(req, timeout=0, **kwargs):
+        if "worldbank.org" in req.full_url:
+            return _Resp(json.dumps([
+                {"page": 1},
+                [{"date": "2025", "value": 1.66}],
+            ]).encode("utf-8"))
+        return _Resp(_rss([]))
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    bundle = web_lookup.search_web_bundle("what is the current inflation rate in the Philippines")
+    assert "PHILIPPINES MACRO (World Bank, latest available): inflation 2025: 1.66%" in bundle["text"]
+    urls = [s["url"] for s in bundle["sources"]]
+    assert any("FP.CPI.TOTL.ZG" in u for u in urls)
+    assert any("psa.gov.ph" in u for u in urls)
+
+
+def test_search_web_bundle_news_items_are_clickable_sources(monkeypatch):
+    feed = _rss([(
+        "BSP keeps policy rate",
+        "https://www.bing.com/news/apiclick.aspx?ref=FexRss&url=https%3A%2F%2Fwww.bsp.gov.ph%2Fnews",
+        "The central bank held its key rate at 5.25%.",
+    )])
+
+    def fake_urlopen(req, timeout=0, **kwargs):
+        return _Resp(feed)
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    # fx/crypto/macro paths would call external APIs; keep query generic finance news.
+    bundle = web_lookup.search_web_bundle("latest news about the Philippine economy")
+    assert "BSP keeps policy rate" in bundle["text"]
+    assert any(s["url"] == "https://www.bsp.gov.ph/news" for s in bundle["sources"])
+
+
 def test_web_probe_reports_each_source_and_uses_certifi(monkeypatch):
     def fake_urlopen(req, timeout=0, context=None, **kwargs):
         if "coingecko.com" in req.full_url:
@@ -130,6 +166,7 @@ def test_web_probe_reports_each_source_and_uses_certifi(monkeypatch):
     out = web_lookup.probe()
     assert out["ca"] == "certifi"
     by_source = {row["source"]: row for row in out["sources"]}
+    assert by_source["worldbank"]["ok"] is False
     assert by_source["coingecko"]["ok"] is True
     assert by_source["bing_news"]["ok"] is False
     assert "blocked" in by_source["bing_news"]["error"]
@@ -333,12 +370,16 @@ def test_fallback_node_passes_web_results_or_honest_failure(monkeypatch):
     monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
     monkeypatch.setattr(web_lookup, "needs_web", lambda msg: True)
 
-    monkeypatch.setattr(web_lookup, "search_web", lambda msg: "- BSP: rate held at 5.25%")
+    monkeypatch.setattr(
+        web_lookup,
+        "search_web_bundle",
+        lambda msg: {"text": "- BSP: rate held at 5.25%", "sources": [{"title": "BSP", "url": "https://www.bsp.gov.ph/"}]},
+    )
     nodes.fallback_reply_node({"user_id": "alice", "message": "latest BSP rate?", "history": []})
     assert "BSP: rate held at 5.25%" in captured["live_web"]
     assert "SNAP" in captured["context"]
 
-    monkeypatch.setattr(web_lookup, "search_web", lambda msg: "")
+    monkeypatch.setattr(web_lookup, "search_web_bundle", lambda msg: {"text": "", "sources": []})
     nodes.fallback_reply_node({"user_id": "alice", "message": "latest BSP rate?", "history": []})
     assert captured["live_web"] == ""
     assert "WEB LOOKUP" in captured["context"]
@@ -352,7 +393,7 @@ def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
 
     def fake_search(query):
         captured["query"] = query
-        return "- Bitcoin live price line"
+        return {"text": "- Bitcoin live price line", "sources": []}
 
     def fake_reply(message, tone, history=None, context="", live_web=""):
         captured["context"] = context
@@ -362,7 +403,7 @@ def test_fallback_node_check_again_followup_reruns_lookup(monkeypatch):
     monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
     monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
     monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: "SNAP")
-    monkeypatch.setattr(web_lookup, "search_web", fake_search)
+    monkeypatch.setattr(web_lookup, "search_web_bundle", fake_search)
 
     history = [
         {"role": "user", "content": "what is the price of bitcoin right now?"},

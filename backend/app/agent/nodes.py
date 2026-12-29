@@ -287,6 +287,8 @@ def query_transactions_node(state: AgentState) -> AgentState:
 def fallback_reply_node(state: AgentState) -> AgentState:
     """Advisor answers: advice questions ("should I buy X?"), greetings and
     general chat. Uses the user's live money snapshot + conversation history."""
+    from app.services import activity
+
     state["mood"] = "curious"
     tone = get_user_tone(state["user_id"])
     context = ""
@@ -295,6 +297,7 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         from app.services.advisor_context import build_user_snapshot
 
         context = build_user_snapshot(state["user_id"])
+        activity.step("snapshot", "Checked your money snapshot", "wallets, budgets, rules", "done")
         try:
             from app.services import web_lookup
 
@@ -302,11 +305,21 @@ def fallback_reply_node(state: AgentState) -> AgentState:
             # question so a lookup actually runs again.
             query = web_lookup.resolve_query(state["message"], state.get("history"))
             if query:
-                web = web_lookup.search_web(query)
+                rec = activity.get()
+                if rec is not None:
+                    rec.search_started(query)
+                bundle = web_lookup.search_web_bundle(query)
+                web = str(bundle.get("text") or "")
+                sources = list(bundle.get("sources") or [])
+                activity.add_sources(sources)
                 if web:
+                    if rec is not None:
+                        rec.search_done("done", f"{len(sources)} sources" if sources else "live lookup")
                     web_block = web
                     logger.info("advisor web lookup ok: query=%r chars=%d", query[:120], len(web))
                 else:
+                    if rec is not None:
+                        rec.search_done("done", "no results")
                     logger.warning("advisor web lookup empty: query=%r", query[:120])
                     context += (
                         "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
@@ -314,9 +327,11 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                         "cannot confirm it; do not guess current prices, rates, or news."
                     )
         except Exception as e:
+            activity.step("web", "Web lookup failed", "using knowledge only", "error")
             logger.exception(f"web lookup failed before advisor: {e}")
     except Exception:
         context = ""
+    activity.step("answer", "Writing answer", "direct + concise", "running")
     try:
         state["response"] = generate_fallback_reply(
             state["message"],
@@ -325,7 +340,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
             context=context,
             live_web=web_block,
         )
+        activity.step("answer", "Wrote answer", "", "done")
     except Exception as e:
+        activity.step("answer", "Writing answer", "failed", "error")
         try:
             from app.services.errors import classify_error
 

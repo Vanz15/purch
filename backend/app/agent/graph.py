@@ -115,6 +115,15 @@ def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> 
         actions = None
     if not actions:
         actions = decompose_message(message, history)
+    try:
+        from app.services import activity
+
+        kinds = ", ".join(
+            dict.fromkeys(str(a.get("action_type") or "chat").replace("_", " ") for a in actions)
+        )[:70]
+        activity.step("understand", "Understood request", kinds, "done")
+    except Exception:
+        pass
     responses: list[str] = []
 
     final: dict = {

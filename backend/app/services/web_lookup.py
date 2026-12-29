@@ -40,6 +40,7 @@ _TRIGGER = re.compile(
     r"\b(?:latest|current(?:ly)?|today|right now|this (?:week|month|year)|202[5-9]|"
     r"price(?:s)?|presyo|inflation (?:rate|report|figure)|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
     r"forecast|news|interest rate|stock price|market|bitcoin|ethereum|crypto price|"
+    r"gdp|unemployment rate|economic growth|economy|cpi|lending rate|"
     r"bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
     r"contribution(?:s)? (?:rate|table|for)|tax (?:rate|bracket|table)|"
     r"electricity rate|gas price|fuel price)\b",
@@ -63,7 +64,7 @@ _EXPLAINER_RE = re.compile(
 _LIVE_CUE_RE = re.compile(
     r"\b(?:latest|current(?:ly)?|today|right now|this (?:week|month|year)|202[5-9]|"
     r"price(?:s)?|presyo|exchange rate|forex|news|forecast|interest rate|"
-    r"stock price|market|how much)\b",
+    r"stock price|market|how much|inflation rate|unemployment rate|gdp|economic growth|economy|cpi|lending rate)\b",
     re.I,
 )
 # Finance topics that are externally verifiable even when the user says "my"
@@ -71,6 +72,7 @@ _LIVE_CUE_RE = re.compile(
 _EXTERNAL_RE = re.compile(
     r"\b(?:price(?:s)?|presyo|inflation (?:rate|report|figure)|exchange rate|forex|usd|dollar|peso (?:to|rate)|"
     r"forecast|news|interest rate|stock price|market|bitcoin|ethereum|crypto price|"
+    r"gdp|unemployment rate|economic growth|economy|cpi|lending rate|"
     r"bdo|bpi|unionbank|maybank|sss|pag-?ibig|philhealth|bir|"
     r"contribution(?:s)? (?:rate|table|for)|tax (?:rate|bracket|table)|"
     r"electricity rate|gas price|fuel price)\b",
@@ -119,6 +121,39 @@ _COINLORE_IDS = {
     "tether": "518",
 }
 _fx_cache: tuple[float, float] | None = None
+_WORLD_BANK_API = "https://api.worldbank.org/v2/country/PH/indicator/{code}?format=json&per_page=5&mrnev=1"
+_WORLD_BANK_INDICATORS = {
+    "inflation": ("FP.CPI.TOTL.ZG", "inflation", "https://data.worldbank.org/indicator/FP.CPI.TOTL.ZG?locations=PH"),
+    "gdp": ("NY.GDP.MKTP.KD.ZG", "GDP growth", "https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG?locations=PH"),
+    "unemployment": ("SL.UEM.TOTL.ZS", "unemployment", "https://data.worldbank.org/indicator/SL.UEM.TOTL.ZS?locations=PH"),
+    "lending": ("FR.INR.LEND", "lending rate", "https://data.worldbank.org/indicator/FR.INR.LEND?locations=PH"),
+}
+_MACRO_TRIGGERS = (
+    (re.compile(r"\b(?:inflation|cpi|consumer price)\b", re.I), "inflation"),
+    (re.compile(r"\b(?:gdp|gross domestic|economic growth|economy)\b", re.I), "gdp"),
+    (re.compile(r"\b(?:unemployment|jobless)\b", re.I), "unemployment"),
+    (re.compile(r"\b(?:lending rate|bank lending)\b", re.I), "lending"),
+)
+_STATIC_REFERENCES = (
+    (re.compile(r"\bsss\b", re.I), "SSS — official site", "https://www.sss.gov.ph/"),
+    (re.compile(r"\bpag-?ibig\b", re.I), "Pag-IBIG Fund — official site", "https://www.pagibigfund.gov.ph/"),
+    (re.compile(r"\bphilhealth\b", re.I), "PhilHealth — official site", "https://www.philhealth.gov.ph/"),
+    (re.compile(r"\bbir\b|\bincome tax\b|\btax table\b", re.I), "BIR — official site", "https://www.bir.gov.ph/"),
+    (re.compile(r"\b(?:bsp|bangko sentral|policy rate|interest rate)\b", re.I), "BSP — official site", "https://www.bsp.gov.ph/"),
+    (re.compile(r"\b(?:pse|philippine stock exchange|stock market)\b", re.I), "PSE — official site", "https://www.pse.com.ph/"),
+    (re.compile(r"\b(?:doe|fuel price|gas price|oil price|petroleum)\b", re.I), "DOE — oil monitor", "https://www.doe.gov.ph/oil-monitor"),
+    (re.compile(r"\b(?:psa|inflation|cpi|consumer price)\b", re.I), "PSA — inflation reports", "https://psa.gov.ph/statistics/survey/consumer-price-index"),
+)
+_LIVE_SOURCES = (
+    ("coingecko.com", "CoinGecko — live crypto price", "https://www.coingecko.com/"),
+    ("coinpaprika.com", "CoinPaprika — live crypto price", "https://coinpaprika.com/"),
+    ("blockchain.info", "Blockchain.com — live Bitcoin price", "https://www.blockchain.com/explorer"),
+    ("binance.com", "Binance — live crypto price", "https://www.binance.com/"),
+    ("coinlore.com", "CoinLore — live crypto price", "https://www.coinlore.com/"),
+    ("finance.yahoo.com", "Yahoo Finance — live market price", "https://finance.yahoo.com/"),
+    ("open.er-api.com", "ExchangeRate-API — live FX rate", "https://www.exchangerate-api.com/"),
+)
+_macro_cache: dict[str, tuple[float, dict]] = {}
 # alias -> (coingecko id, yahoo symbol, display name); longer aliases first.
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "BTC-USD", "Bitcoin"),
@@ -481,8 +516,75 @@ def _fetch_feed(url: str, timeout: float = 7.0) -> str:
         return resp.read(700_000).decode("utf-8", "replace")
 
 
-def _parse_items(body: str, max_results: int) -> list[str]:
+def _live_source(line: str) -> dict | None:
+    low = (line or "")[:260].lower()
+    for host, title, url in _LIVE_SOURCES:
+        if host in low:
+            return {"title": title, "url": url, "site": host}
+    return None
+
+
+def _macro_line(query: str) -> tuple[str, list[dict]]:
+    """World Bank macro data for the Philippines (latest available year)."""
+    keys = [key for rx, key in _MACRO_TRIGGERS if rx.search(query or "")]
+    if not keys:
+        return "", []
+    parts: list[str] = []
+    sources: list[dict] = []
+    for key in keys[:3]:
+        code, label, url = _WORLD_BANK_INDICATORS[key]
+        cached = _macro_cache.get(code)
+        row = cached[1] if cached and time.time() - cached[0] < 3600 else None
+        if row is None:
+            try:
+                data = _fetch_json(_WORLD_BANK_API.format(code=code), timeout=6.0)
+                rows = data[1] if isinstance(data, list) and len(data) > 1 else []
+                row = rows[0] if rows and isinstance(rows[0], dict) else None
+                if row and row.get("value") is not None:
+                    _macro_cache[code] = (time.time(), row)
+            except Exception as exc:
+                logger.warning("web lookup worldbank %s failed: %s: %s", code, type(exc).__name__, exc)
+                row = None
+        if not row:
+            continue
+        value = _num(row.get("value"))
+        year = str(row.get("date") or "")
+        if value is None:
+            continue
+        parts.append(f"{label} {year}: {value:.2f}%")
+        sources.append(
+            {
+                "title": f"World Bank — Philippines {label} ({year})",
+                "url": url,
+                "site": "data.worldbank.org",
+            }
+        )
+    if not parts:
+        return "", []
+    return "PHILIPPINES MACRO (World Bank, latest available): " + "; ".join(parts), sources
+
+
+def _item_link(block: str) -> str:
+    m = _LINK_RE.search(block)
+    if not m:
+        return ""
+    link = html.unescape(_CDATA_RE.sub(r"\1", m.group(1))).strip()
+    if not link.startswith(("http://", "https://")):
+        return ""
+    # Bing RSS wraps publisher links in an apiclick redirect; unwrap when present.
+    try:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(link).query)
+        target = (qs.get("url") or qs.get("u") or [""])[0]
+        if target.startswith(("http://", "https://")):
+            return target
+    except Exception:
+        pass
+    return link
+
+
+def _parse_items_bundle(body: str, max_results: int) -> tuple[list[str], list[dict]]:
     lines: list[str] = []
+    sources: list[dict] = []
     for block in _ITEM_RE.findall(body or ""):
         title_m = _TITLE_RE.search(block)
         desc_m = _DESC_RE.search(block)
@@ -491,45 +593,80 @@ def _parse_items(body: str, max_results: int) -> list[str]:
         if not title or len(title) < 8:
             continue
         source = _source(block)
+        display_title = title
         if source:
             for sep in (" - ", " | "):
                 suffix = f"{sep}{source}"
-                if title.endswith(suffix):
-                    title = title[: -len(suffix)].rstrip()
+                if display_title.endswith(suffix):
+                    display_title = display_title[: -len(suffix)].rstrip()
                     break
         src = f" ({source})" if source else ""
-        lines.append(f"- {title}{src}: {desc}" if desc else f"- {title}{src}")
+        lines.append(f"- {display_title}{src}: {desc}" if desc else f"- {display_title}{src}")
+        link = _item_link(block)
+        if link:
+            site = source or (urllib.parse.urlparse(link).netloc.replace("www.", ""))
+            sources.append({"title": display_title, "url": link, "site": site})
         if len(lines) >= max_results:
             break
-    return lines
+    return lines, sources
 
 
-def search_web(query: str, max_results: int = 4, max_chars: int = 1200) -> str:
-    """Return short web snippets for `query`, or "" if unavailable."""
+def _parse_items(body: str, max_results: int) -> list[str]:
+    return _parse_items_bundle(body, max_results)[0]
+
+
+def search_web_bundle(query: str, max_results: int = 4, max_chars: int = 1200) -> dict:
+    """Live facts + news snippets + clickable sources for `query`."""
     text = (query or "").strip()
     q = urllib.parse.quote_plus(text[:200])
     if not q:
-        return ""
+        return {"text": "", "sources": []}
     parts: list[str] = []
+    sources: list[dict] = []
+
+    def add_source(src: dict | None) -> None:
+        if not src or not src.get("url"):
+            return
+        if any(s.get("url") == src["url"] for s in sources):
+            return
+        sources.append(src)
+
     fx = _fx_line(text)
     if fx:
         parts.append(fx)
+        add_source(_live_source(fx))
     crypto = _crypto_line(text)
     if crypto:
         parts.append(crypto)
+        add_source(_live_source(crypto))
+    macro, macro_sources = _macro_line(text)
+    if macro:
+        parts.append(macro)
+        for src in macro_sources:
+            add_source(src)
+    for rx, title, url in _STATIC_REFERENCES:
+        if rx.search(text):
+            add_source({"title": title, "url": url, "site": urllib.parse.urlparse(url).netloc.replace("www.", "")})
     # News first (fresh, dated, and bot-friendly); Google News as fallback.
     for label, base in (("Bing News", _BING_NEWS_RSS), ("Google News", _GOOGLE_NEWS_RSS)):
         try:
             body = _fetch_feed(base + q)
-            lines = _parse_items(body, max_results)
+            lines, news_sources = _parse_items_bundle(body, max_results)
             if lines:
                 parts.extend(lines)
+                for src in news_sources:
+                    add_source(src)
                 break
             logger.info("web lookup %s returned no usable items for %r", label, text[:120])
         except Exception as exc:
             logger.warning("web lookup %s failed: %s: %s", label, type(exc).__name__, exc)
             continue
-    return "\n".join(parts)[:max_chars]
+    return {"text": "\n".join(parts)[:max_chars], "sources": sources[:10]}
+
+
+def search_web(query: str, max_results: int = 4, max_chars: int = 1200) -> str:
+    """Return short web snippets for `query`, or "" if unavailable."""
+    return search_web_bundle(query, max_results=max_results, max_chars=max_chars)["text"]
 
 
 def _probe_url(label: str, url: str, timeout: float = 5.0) -> dict:
@@ -575,6 +712,7 @@ def probe() -> dict:
         ("fx", f"{_FX_API}USD"),
         ("bing_news", f"{_BING_NEWS_RSS}bitcoin"),
         ("google_news", f"{_GOOGLE_NEWS_RSS}bitcoin"),
+        ("worldbank", _WORLD_BANK_API.format(code="FP.CPI.TOTL.ZG")),
     ]
     return {
         "ca": _CA_SOURCE,

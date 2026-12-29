@@ -362,11 +362,14 @@ def test_fallback_reply_is_curious_and_fatal_error_is_oops(chat_env, monkeypatch
     monkeypatch.setattr(chat_env["nodes"], "generate_fallback_reply", lambda *a, **k: "Hi. Try “coffee 150 gcash”.")
     hi = _ask(chat_env, "hello", client_request_id="f1")
     assert hi.mood == "curious"
+    assert hi.trace and hi.trace["status"] == "done"
+    assert any(s["label"] == "Wrote answer" for s in hi.trace["steps"])
 
     monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     broken = _ask(chat_env, "coffee 150", client_request_id="f2")
     assert broken.mood == "oops"
+    assert broken.trace and broken.trace["status"] == "error"
 
 
 # --------------------------------------------------------------------------- #

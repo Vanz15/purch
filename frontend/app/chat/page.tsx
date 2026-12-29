@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Menu, Send, Trash2, X } from "lucide-react";
-import { api, ChatResponse, ChatUsage, ServerChatMeta, WalletRow, invalidateClientCache } from "@/lib/api";
+import { api, ChatResponse, ChatSource, ChatTrace, ChatUsage, ServerChatMeta, WalletRow, invalidateClientCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { useOnline } from "@/lib/useOnline";
 import { PageShell } from "@/lib/ui";
@@ -12,6 +12,8 @@ import { Textarea } from "@/components/hairline/textarea";
 import { MessageEdit } from "@/components/hairline/message-edit";
 import { UsageMeter } from "@/components/hairline/usage-meter";
 import { ChatHistory } from "@/components/hairline/chat-history";
+import { ThinkingTrace, type ThinkingStatus, type ThinkingStep, type ThinkingStepStatus } from "@/components/hairline/thinking-trace";
+import { WebResearch, type ResearchSource, type ResearchStatus } from "@/components/hairline/web-research";
 import { PouchMascot, isMascotMood, type MascotMood } from "@/components/PouchMascot";
 import { autoCheckInToday } from "@/lib/checkin";
 
@@ -24,6 +26,8 @@ const HISTORY_LIMIT = 16; // messages (user + assistant) sent for context
 const MAX_HISTORY_CHARS = 700; // trim long replies so context stays cheap
 const MAX_TURNS_PER_CHAT = 60;
 const MAX_STORED_CHATS = 40;
+// Fast answers bypass the thinking trace; slower ones show honest steps + timing.
+const TRACE_MIN_MS = 900;
 const CHIPS = [
   "Coffee 150 gcash",
   "How much did I spend this week?",
@@ -39,6 +43,8 @@ type Answer = {
   pendingWallet?: Record<string, unknown> | null;
   walletChoices?: WalletRow[];
   awaitingWallet?: boolean;
+  sources?: ChatSource[];
+  trace?: ChatTrace | null;
 };
 type Version = { text: string; time: string; answer: Answer | null };
 type Turn = { id: string; versions: Version[]; active: number };
@@ -149,6 +155,9 @@ function cleanErr(e: any): string {
   return clean || "Request failed. Try again.";
 }
 function answerFrom(res: ChatResponse): Answer {
+  const trace = res.trace && typeof res.trace === "object" ? res.trace : null;
+  const visibleTrace =
+    trace && (trace.status === "error" || Number(trace.duration_ms || 0) >= TRACE_MIN_MS) ? trace : null;
   return {
     text: res.response || res.message || "",
     time: timeNow(),
@@ -157,7 +166,68 @@ function answerFrom(res: ChatResponse): Answer {
     pendingWallet: (res.pending_wallet as Record<string, unknown> | null) ?? null,
     walletChoices: res.wallet_choices || [],
     awaitingWallet: !!res.awaiting_wallet,
+    sources: res.sources || [],
+    trace: visibleTrace,
   };
+}
+function sourceLabel(src: ChatSource): string {
+  if (src.site) return src.site;
+  try {
+    return new URL(src.url).hostname.replace(/^www\./, "");
+  } catch {
+    return src.title || "Source";
+  }
+}
+function researchStatusFor(trace: ChatTrace): ResearchStatus {
+  const s = trace.search_status || "";
+  if (s === "error") return "error";
+  if (s === "searching") return "searching";
+  if (s === "reading") return "reading";
+  if (s === "done") return "done";
+  if (trace.status === "cancelled") return "cancelled";
+  if (trace.status === "running") return "searching";
+  return "done";
+}
+function thinkingStatusFor(trace: ChatTrace): ThinkingStatus {
+  if (trace.status === "error") return "error";
+  if (trace.status === "cancelled") return "cancelled";
+  if (trace.status === "running") return "running";
+  return "done";
+}
+function AssistantTrace({ trace }: { trace: ChatTrace }) {
+  const steps: ThinkingStep[] = (trace.steps || []).map((s) => ({
+    label: s.label,
+    detail: s.detail || undefined,
+    href: s.href,
+    status: (s.status || "done") as ThinkingStepStatus,
+  }));
+  const researchSources: ResearchSource[] = (trace.sources || []).map((s) => ({
+    url: s.url,
+    title: s.title,
+  }));
+  const status = thinkingStatusFor(trace);
+  const running = status === "running";
+  return (
+    <div className="w-full max-w-[560px] rounded-[18px] border border-[#e9e9ee] bg-white px-3 py-1.5 shadow-[0_1px_2px_rgba(16,16,24,0.04)]">
+      {trace.queries.length > 0 && (
+        <WebResearch
+          status={researchStatusFor(trace)}
+          queries={trace.queries}
+          sources={researchSources}
+        />
+      )}
+      {steps.length > 0 && (
+        <ThinkingTrace
+          variant="steps"
+          status={status}
+          startedAt={trace.started_at}
+          duration={running ? undefined : trace.duration_ms}
+          steps={steps}
+          label="Thinking"
+        />
+      )}
+    </div>
+  );
 }
 /** Fallback for saved answers from before the server sent `mood`. */
 function deriveMood(text: string): MascotMood {
@@ -187,6 +257,8 @@ export default function ChatPage() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [liveTrace, setLiveTrace] = useState<ChatTrace | null>(null);
+  const [traceReady, setTraceReady] = useState(false);
   const [firstName, setFirstName] = useState("there");
   const [usage, setUsage] = useState<ChatUsage | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
@@ -384,7 +456,18 @@ export default function ChatPage() {
       return;
     }
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-  }, [turns, busy, error, loaded]);
+  }, [turns, busy, error, loaded, liveTrace, traceReady]);
+
+  // Fast replies bypass the trace: only reveal live steps after TRACE_MIN_MS.
+  useEffect(() => {
+    if (!busy) {
+      setTraceReady(false);
+      return;
+    }
+    setTraceReady(false);
+    const timer = window.setTimeout(() => setTraceReady(true), TRACE_MIN_MS);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
 
   // While out of asks, refresh the meter when a slot is due to open.
   useEffect(() => {
@@ -502,6 +585,7 @@ export default function ChatPage() {
 
   function putAnswer(turnId: string, versionIndex: number, res: ChatResponse) {
     if (res.usage) setUsage(res.usage);
+    setLiveTrace(null);
     const answer = answerFrom(res);
     // Logging a transaction today keeps the streak alive automatically.
     if (/^(Logged\b|Logged \()|^Logged:/m.test(answer.text.trim())) {
@@ -540,16 +624,20 @@ export default function ChatPage() {
       setError("You're offline. AI chat is paused — manual logging in Log still works.");
       return;
     }
+    setLiveTrace(null);
     try {
-      const res = await api.chat.send({
-        message: opts.text,
-        history: opts.history,
-        client_request_id: newId(),
-        pending_wallet: null,
-        wallet_choices: [],
-        awaiting_wallet: false,
-        require_wallet: hasDebitWallets,
-      });
+      const res = await api.chat.stream(
+        {
+          message: opts.text,
+          history: opts.history,
+          client_request_id: newId(),
+          pending_wallet: null,
+          wallet_choices: [],
+          awaiting_wallet: false,
+          require_wallet: hasDebitWallets,
+        },
+        (trace) => setLiveTrace(trace)
+      );
       putAnswer(opts.turnId, opts.versionIndex, res);
       invalidateClientCache();
     } catch (e: any) {
@@ -558,6 +646,8 @@ export default function ChatPage() {
       api.chat.usage().then((u) => {
         if (u && typeof u.used_5h === "number") setUsage(u);
       }).catch(() => {});
+    } finally {
+      setLiveTrace(null);
     }
   }
 
@@ -808,21 +898,59 @@ export default function ChatPage() {
                         onSubmit={(next) => { void resend(turn.id, next); }}
                       />
                       {v.answer ? (
-                        <div className="flex max-w-[96%] items-end gap-2">
-                          <PouchMascot
-                            mood={moodForAnswer(v.answer)}
-                            size={30}
-                            className="mb-[20px] shrink-0"
-                            label={`Purch assistant, ${moodForAnswer(v.answer)}`}
-                          />
-                          <div className="flex min-w-0 flex-col items-start">
-                            <div className="whitespace-pre-wrap rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] leading-relaxed text-[#181925] shadow-[0_1px_2px_rgba(16,16,24,0.04)]">
-                              {v.answer.text}
+                        <div className="flex flex-col items-start gap-1.5">
+                          {v.answer.trace && <AssistantTrace trace={v.answer.trace} />}
+                          <div className="flex max-w-[96%] items-end gap-2">
+                            <PouchMascot
+                              mood={moodForAnswer(v.answer)}
+                              size={30}
+                              className="mb-[20px] shrink-0"
+                              label={`Purch assistant, ${moodForAnswer(v.answer)}`}
+                            />
+                            <div className="flex min-w-0 flex-col items-start">
+                              <div className="whitespace-pre-wrap rounded-[20px] rounded-bl-md border border-[#e9e9ee] bg-white px-4 py-2.5 text-[14px] leading-relaxed text-[#181925] shadow-[0_1px_2px_rgba(16,16,24,0.04)]">
+                                {v.answer.text}
+                              </div>
+                              {v.answer.sources && v.answer.sources.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 px-0.5">
+                                  <span className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[#8a8a96]">
+                                    Sources
+                                  </span>
+                                  {v.answer.sources.slice(0, 8).map((src, i) => (
+                                    <a
+                                      key={`${src.url}-${i}`}
+                                      href={src.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      title={src.title}
+                                      className="inline-flex max-w-[210px] items-center rounded-full border border-[#e6e6ee] bg-white px-2.5 py-1 text-[11px] font-medium text-[#5b4bc4] hover:bg-[#f4f2ff]"
+                                    >
+                                      <span className="truncate">{sourceLabel(src)}</span>
+                                    </a>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="mt-1 flex items-center gap-2 px-1.5 text-[11px] text-[#7a7a87]">
+                                {v.answer.time && <span>{v.answer.time}</span>}
+                                {v.answer.meta && <span>· {v.answer.meta}</span>}
+                              </div>
                             </div>
-                            <div className="mt-1 flex items-center gap-2 px-1.5 text-[11px] text-[#7a7a87]">
-                              {v.answer.time && <span>{v.answer.time}</span>}
-                              {v.answer.meta && <span>· {v.answer.meta}</span>}
-                            </div>
+                          </div>
+                        </div>
+                      ) : thinking && traceReady ? (
+                        <div className="flex w-full items-start gap-2 self-start">
+                          <PouchMascot mood="thinking" size={30} className="mt-1 shrink-0" label="Purch assistant, working" />
+                          <div className="min-w-0 flex-1">
+                            {liveTrace ? (
+                              <AssistantTrace trace={liveTrace} />
+                            ) : (
+                              <ThinkingTrace
+                                variant="steps"
+                                status="running"
+                                steps={[{ label: "Thinking", status: "running" }]}
+                                label="Thinking"
+                              />
+                            )}
                           </div>
                         </div>
                       ) : thinking ? (

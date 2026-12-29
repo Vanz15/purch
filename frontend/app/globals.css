@@ -419,6 +419,22 @@ button, [role="button"] { -webkit-user-select: none; user-select: none; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
+@keyframes ui-fade-up {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ui-sheen {
+  from { mask-position: 150% 0; }
+  to { mask-position: -50% 0; }
+}
+@keyframes ui-breathe {
+  0%, 100% { transform: scale(0.82); opacity: 0.55; }
+  50% { transform: scale(1); opacity: 1; }
+}
+@keyframes ui-drop-in {
+  from { opacity: 0; transform: translateY(-8px) scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
 
 /* ---- AI Assistant mascot: pouch artwork tile + SVG expression layer ---- */
 .pouch-mascot {

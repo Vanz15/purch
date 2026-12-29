@@ -156,6 +156,109 @@ async function retryFetch<T>(
   }
 }
 
+async function streamChat(
+  path: string,
+  body: unknown,
+  onTrace?: (trace: ChatTrace) => void
+): Promise<ChatResponse> {
+  const API_URL = resolveApiUrl();
+  const supabase = createClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (session) headers.Authorization = `Bearer ${session.access_token}`;
+  let lastErr: any;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    const timeout = setTimeout(() => ctrl.abort(), 90000);
+    beginNet();
+    try {
+      const res = await fetch(`${API_URL}${path}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: ctrl.signal,
+      });
+      markServerAwake();
+      if (res.status === 401) throw new Error("AUTH_REQUIRED");
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const j = await res.json();
+          if (j?.detail) detail = `: ${typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail)}`;
+        } catch {
+          /* non-JSON error body */
+        }
+        const err: any = new Error(`API ${path} failed: ${res.status}${detail}`);
+        err.httpStatus = res.status;
+        throw err;
+      }
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error("Streaming is not supported in this browser.");
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let final: ChatResponse | null = null;
+      let streamError: any = null;
+      const handleLine = (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        let evt: any;
+        try {
+          evt = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+        if (evt.type === "trace" && evt.trace) onTrace?.(evt.trace as ChatTrace);
+        else if (evt.type === "answer" && evt.answer) final = evt.answer as ChatResponse;
+        else if (evt.type === "error") {
+          const e: any = new Error(
+            `API ${path} failed: ${evt.status || 500}: ${evt.detail || "Request failed."}`
+          );
+          e.httpStatus = evt.status || 500;
+          streamError = e;
+        }
+      };
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buffer.indexOf("\n")) >= 0) {
+          handleLine(buffer.slice(0, idx));
+          buffer = buffer.slice(idx + 1);
+        }
+        if (streamError) throw streamError;
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) handleLine(buffer);
+      if (streamError) throw streamError;
+      if (!final) throw new Error("Empty response from assistant stream.");
+      return final;
+    } catch (e: any) {
+      lastErr = e;
+      const msg = String(e?.message || "");
+      const offline = typeof navigator !== "undefined" && navigator.onLine === false;
+      const status = Number(e?.httpStatus || 0);
+      if (
+        msg === "AUTH_REQUIRED" ||
+        /failed: (400|401|403|409|422|429)\b/.test(msg) ||
+        (status >= 400 && status < 500) ||
+        e?.name === "AbortError" ||
+        offline ||
+        attempt > 0
+      ) {
+        throw e;
+      }
+      await new Promise((r) => setTimeout(r, 800));
+    } finally {
+      clearTimeout(timeout);
+      endNet();
+    }
+  }
+  throw lastErr;
+}
+
 /** True when a failure looks like no internet / unreachable server. */
 export function isConnectivityError(e: unknown): boolean {
   const msg = String((e as { message?: unknown } | null)?.message || "").toLowerCase();
@@ -244,6 +347,30 @@ export interface ChatUsage {
   blocked_by?: string;
 }
 
+export interface ChatSource {
+  title: string;
+  url: string;
+  site?: string;
+}
+
+export interface ChatTraceStep {
+  id?: string;
+  label: string;
+  detail?: string;
+  href?: string;
+  status?: "pending" | "running" | "done" | "error";
+}
+
+export interface ChatTrace {
+  status: "running" | "done" | "error" | "cancelled";
+  started_at?: number;
+  duration_ms?: number;
+  steps: ChatTraceStep[];
+  queries: string[];
+  sources: ChatSource[];
+  search_status?: string;
+}
+
 export interface ChatResponse {
   response?: string;
   message?: string;
@@ -264,6 +391,8 @@ export interface ChatResponse {
   usage?: ChatUsage | null;
   /** Mascot expression: idle | curious | happy | alert | oops. */
   mood?: string;
+  sources?: ChatSource[];
+  trace?: ChatTrace | null;
 }
 
 export interface AnalyticsResponse {
@@ -380,6 +509,8 @@ export const api = {
   chat: {
     send: (body: ChatResponse) =>
       retryFetch<ChatResponse>("/api/chat", { method: "POST", body: JSON.stringify(body) }),
+    stream: (body: ChatResponse, onTrace?: (trace: ChatTrace) => void) =>
+      streamChat("/api/chat/stream", body, onTrace),
     chooseWallet: (body: { wallet_id: number; pending_wallet: object }) =>
       retryFetch("/api/chat/choose-wallet", {
         method: "POST",

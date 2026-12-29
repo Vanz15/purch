@@ -14,14 +14,17 @@ Branch order in `send_message` is load-bearing and MUST stay:
   6. Full agent round-trip (fallback)
 """
 import asyncio
+import json
 import logging
 import os
 import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.deps import get_current_user_id
+from app.services import activity
 from app.services import bootstrap as backend
 from app.services import rate_limit, wallet_backend, wallet_intent
 from app.services.errors import safe_banner_message, safe_error_message
@@ -124,6 +127,10 @@ class ChatResponse(BaseModel):
     usage: dict | None = None
     # Mascot expression: idle | curious | happy | alert | oops.
     mood: str = "idle"
+    # Clickable sources used for this answer (live data, macro, news, official refs).
+    sources: list[dict] = []
+    # Honest activity trace: status, duration_ms, steps, queries, search_status.
+    trace: dict | None = None
 
 
 class ChooseWalletRequest(BaseModel):
@@ -478,6 +485,12 @@ async def send_message(
         payload["usage"] = rate_limit.snapshot(user_id)
         return ChatResponse(**payload)
 
+    rec = activity.get()
+    if rec is None or rec.status != "running":
+        rec = activity.new_recorder()
+        activity.set_current(rec)
+    activity.step("understand", "Read question", "", "running")
+
     # ---- Branch 1: wallet-selection HARD GATE -------------------------------
     if _wallet_selection_required(req):
         choices = req.wallet_choices or []
@@ -741,6 +754,8 @@ async def send_message(
             mood = "idle"
 
     alert = backend.classify_alert(response_text)
+    rec.finish("error" if fatal_error else "done")
+    snap = rec.snapshot()
 
     reply = ChatResponse(
         response=response_text,
@@ -753,6 +768,8 @@ async def send_message(
         awaiting_wallet=awaiting_wallet,
         usage=rate_limit.snapshot(user_id),
         mood=mood,
+        sources=snap.get("sources") or [],
+        trace=snap,
     )
     if not fatal_error:
         _store_reply(user_id, req.client_request_id, reply.model_dump())
@@ -777,6 +794,77 @@ async def send_message(
     # Latency diagnostics (no user content): easy to grep in Render logs.
     logger.info("chat handled in %.2fs (mood=%s, error=%s)", time.perf_counter() - started_at, mood, fatal_error)
     return reply
+
+
+@router.post("/stream")
+async def send_message_stream(req: ChatRequest, user_id: str = Depends(get_current_user_id)):
+    """NDJSON stream: trace snapshots while the agent works, then answer or error."""
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+
+    def emit(snapshot: dict) -> None:
+        loop.call_soon_threadsafe(queue.put_nowait, {"type": "trace", "trace": snapshot})
+
+    rec = activity.TraceRecorder(emit=emit)
+    rec.step("understand", "Read question", "", "running")
+
+    def worker() -> dict:
+        token = activity.set_current(rec)
+        bg = BackgroundTasks()
+        try:
+            try:
+                reply = asyncio.run(send_message(req, bg, user_id))
+                return {"kind": "answer", "answer": reply.model_dump()}
+            except HTTPException as exc:
+                return {"kind": "error", "detail": str(exc.detail), "status": exc.status_code}
+            except Exception:
+                logger.exception("stream chat failed")
+                return {"kind": "error", "detail": "Something went wrong. Try again.", "status": 500}
+            finally:
+                try:
+                    if bg.tasks:
+                        asyncio.run(bg())
+                except Exception:
+                    pass
+        finally:
+            activity.reset_current(token)
+
+    task = asyncio.create_task(asyncio.to_thread(worker))
+
+    async def gen():
+        while True:
+            getter = asyncio.create_task(queue.get())
+            done, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+            if getter in done:
+                yield json.dumps(getter.result(), ensure_ascii=False) + "\n"
+                continue
+            getter.cancel()
+            try:
+                await getter
+            except asyncio.CancelledError:
+                pass
+            while not queue.empty():
+                yield json.dumps(queue.get_nowait(), ensure_ascii=False) + "\n"
+            result = task.result()
+            if result["kind"] == "answer":
+                yield json.dumps({"type": "answer", "answer": result["answer"]}, ensure_ascii=False) + "\n"
+            else:
+                rec.finish("error")
+                yield json.dumps(
+                    {
+                        "type": "error",
+                        "detail": result.get("detail") or "Request failed. Try again.",
+                        "status": result.get("status") or 500,
+                    },
+                    ensure_ascii=False,
+                ) + "\n"
+            break
+
+    return StreamingResponse(
+        gen(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/choose-wallet", response_model=ChatResponse)
