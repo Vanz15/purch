@@ -286,7 +286,8 @@ def query_transactions_node(state: AgentState) -> AgentState:
 
 def fallback_reply_node(state: AgentState) -> AgentState:
     """Advisor answers: advice questions ("should I buy X?"), greetings and
-    general chat. Uses the user's live money snapshot + conversation history."""
+    general chat. Planner picks language, personal-data need, and search queries;
+    tools run server-side; answer uses the snapshot + LIVE WEB RESULTS."""
     from app.services import activity
 
     state["mood"] = "curious"
@@ -294,77 +295,61 @@ def fallback_reply_node(state: AgentState) -> AgentState:
     context = ""
     web_block = ""
     try:
-        from app.services.advisor_context import build_user_snapshot
+        from agent import planner, tools
 
-        context = build_user_snapshot(state["user_id"])
-        activity.step("snapshot", "Checked your money snapshot", "wallets, budgets, rules", "done")
-        try:
-            from agent import planner
-            from app.services import web_lookup
-
-            # The model decides language, personal-data need, and search queries
-            # from meaning (English/Tagalog/Taglish), not keyword rules.
-            plan = planner.plan_or_fallback(state["message"], state.get("history"))
-            queries = list(plan.get("search_queries") or [])
-            tools_summary = ", ".join(queries) if queries else "no web"
-            activity.step(
-                "plan",
-                "Planned response",
-                f"{plan.get('language', 'english')} · {tools_summary}"[:90],
-                "done",
-            )
-            if queries:
-                rec = activity.get()
+        plan = planner.plan_or_fallback(state["message"], state.get("history"))
+        queries = list(plan.get("search_queries") or [])
+        language = str(plan.get("language") or "english")
+        activity.step(
+            "plan",
+            "Planned response",
+            f"{language} · {', '.join(queries) or 'no web'}"[:90],
+            "running",
+        )
+        rec = activity.get()
+        if queries and rec is not None:
+            rec.search_started(queries)
+        result = tools.run_plan_tools(state["user_id"], plan)
+        context = str(result.get("context") or "")
+        web_block = str(result.get("web_text") or "")
+        sources = list(result.get("sources") or [])
+        tools_used = list(result.get("tools_used") or [])
+        activity.step(
+            "plan",
+            "Planned response",
+            f"{language} · {', '.join(tools_used) or 'no tools'}"[:90],
+            "done",
+        )
+        if queries:
+            activity.add_sources(sources)
+            if web_block:
                 if rec is not None:
-                    rec.search_started(queries)
-                texts: list[str] = []
-                sources: list[dict] = []
-                seen_urls: set[str] = set()
-                for query in queries[:2]:
-                    try:
-                        bundle = web_lookup.search_web_bundle(query)
-                    except Exception as exc:
-                        logger.warning(
-                            "web lookup query failed: %r: %s: %s",
-                            query[:120],
-                            type(exc).__name__,
-                            exc,
-                        )
-                        continue
-                    text = str(bundle.get("text") or "")
-                    if text:
-                        texts.append(text)
-                    for src in bundle.get("sources") or []:
-                        url = str((src or {}).get("url") or "")
-                        if url and url not in seen_urls:
-                            seen_urls.add(url)
-                            sources.append(src)
-                web = "\n".join(texts)
-                activity.add_sources(sources)
-                if web:
-                    if rec is not None:
-                        rec.search_done("done", f"{len(sources)} sources" if sources else "live lookup")
-                    web_block = web
-                    logger.info(
-                        "advisor web lookup ok: queries=%r chars=%d sources=%d",
-                        queries[:2],
-                        len(web),
-                        len(sources),
-                    )
-                else:
-                    if rec is not None:
-                        rec.search_done("done", "no results")
-                    logger.warning("advisor web lookup empty: queries=%r", queries[:2])
-                    context += (
-                        "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
-                        "current/live facts, say plainly you could not check online right now and why you "
-                        "cannot confirm it; do not guess current prices, rates, or news."
-                    )
-        except Exception as e:
-            activity.step("web", "Web lookup failed", "using knowledge only", "error")
-            logger.exception(f"web lookup failed before advisor: {e}")
-    except Exception:
-        context = ""
+                    rec.search_done("done", f"{len(sources)} sources" if sources else "live lookup")
+                logger.info(
+                    "advisor web lookup ok: queries=%r chars=%d sources=%d",
+                    queries[:2],
+                    len(web_block),
+                    len(sources),
+                )
+            else:
+                if rec is not None:
+                    rec.search_done("done", "no results")
+                logger.warning("advisor web lookup empty: queries=%r", queries[:2])
+                context += (
+                    "\n\nWEB LOOKUP: tried just now but found no usable results. If the answer depends on "
+                    "current/live facts, say plainly you could not check online right now and why you "
+                    "cannot confirm it; do not guess current prices, rates, or news."
+                )
+        logger.info(
+            "assistant plan: language=%s tools=%s queries=%d fallback=%s",
+            language,
+            ",".join(tools_used) or "none",
+            len(queries),
+            bool(plan.get("fallback")),
+        )
+    except Exception as e:
+        activity.step("plan", "Planning failed", "using knowledge only", "error")
+        logger.exception(f"planner/tools failed before advisor: {e}")
     activity.step("answer", "Writing answer", "direct + concise", "running")
     try:
         state["response"] = generate_fallback_reply(
@@ -385,8 +370,8 @@ def fallback_reply_node(state: AgentState) -> AgentState:
             kind = "unknown"
         logger.exception(f"advisor reply failed ({kind}): {e}")
         state["response"] = (
-            "Couldn't reach the advisor just now. Try again in a moment — "
-            "or log something like “coffee 150 gcash”."
+            "Couldn't reach the advisor just now. Try again in a moment - "
+            "or log something like 'coffee 150 gcash'."
         )
     return state
 

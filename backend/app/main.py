@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
                 pass
 
 
-app = FastAPI(title="Purch API", version="028", lifespan=lifespan)
+app = FastAPI(title="Purch API", version="029", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -155,6 +155,7 @@ _ADVICE_PROBES = {
     ): [],
     "what is inflation now in philippines": [],
     "what is bsp policy rate now": [],
+    "magkano ang inflation ngayon sa pilipinas?": [],
 }
 
 

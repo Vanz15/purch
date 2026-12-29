@@ -99,6 +99,21 @@ def test_live_philippines_inflation_question_gets_data_and_sources():
     assert "no live data" not in advice and "couldn't check online" not in advice
 
 
+def test_live_tagalog_inflation_question_gets_live_data_and_filipino_reply():
+    q = "Magkano ang inflation ngayon sa Pilipinas?"
+    url = f"{API}/health/web?q={urllib.parse.quote(q)}&advise=1"
+    status, body = _get(url, timeout=150)
+    assert status == 200
+    data = json.loads(body)
+    assert int(str(data.get("version"))) >= 29
+    advice = data.get("advice_preview") or ""
+    low = advice.lower()
+    assert advice.strip()
+    assert "no live data" not in low and "couldn't check online" not in low
+    assert "1.66" in advice or "world bank" in low or "inflation" in low
+    assert any(w in low for w in (" ang ", " ng ", " sa ", "mga "))
+
+
 def test_live_frontend_chat_page_serves():
     status, html = _get(f"{WEB}/chat", timeout=45)
     assert status == 200

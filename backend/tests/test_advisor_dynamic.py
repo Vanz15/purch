@@ -199,7 +199,7 @@ def test_fallback_node_skips_web_when_planner_returns_no_queries(monkeypatch):
         "plan_or_fallback",
         lambda message, history=None: {
             "language": "english",
-            "needs_personal_data": False,
+            "needs_personal_data": True,
             "search_queries": [],
             "fallback": False,
         },
@@ -216,10 +216,41 @@ def test_fallback_node_skips_web_when_planner_returns_no_queries(monkeypatch):
         return "ok"
 
     monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
-    nodes.fallback_reply_node({"user_id": "alice", "message": "Explain how bitcoin works", "history": []})
+    nodes.fallback_reply_node({"user_id": "alice", "message": "What is my balance?", "history": []})
     assert captured["live_web"] == ""
     assert "SNAP" in captured["context"]
     assert "WEB LOOKUP" not in captured["context"]
+
+
+def test_fallback_node_omits_personal_snapshot_when_planner_says_not_needed(monkeypatch):
+    import agent.nodes as nodes
+    import agent.planner as planner
+
+    captured = {}
+    snapshot_calls = []
+    monkeypatch.setattr(nodes, "get_user_tone", lambda uid: "neutral")
+    monkeypatch.setattr(advisor_context, "build_user_snapshot", lambda uid: snapshot_calls.append(uid) or "SHOULD NOT LOAD")
+    monkeypatch.setattr(
+        planner,
+        "plan_or_fallback",
+        lambda message, history=None: {
+            "language": "english",
+            "needs_personal_data": False,
+            "search_queries": [],
+            "fallback": False,
+        },
+    )
+
+    def fake_reply(message, tone, history=None, context="", live_web=""):
+        captured["context"] = context
+        captured["live_web"] = live_web
+        return "ok"
+
+    monkeypatch.setattr(nodes, "generate_fallback_reply", fake_reply)
+    nodes.fallback_reply_node({"user_id": "alice", "message": "Explain how bitcoin works", "history": []})
+    assert snapshot_calls == []
+    assert captured["context"] == ""
+    assert captured["live_web"] == ""
 
 
 def test_fallback_node_runs_multiple_planner_queries_and_merges(monkeypatch):

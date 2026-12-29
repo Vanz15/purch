@@ -86,6 +86,19 @@ def test_planner_coerces_limits_and_filters_bad_values(monkeypatch):
     assert plan["search_queries"] == ["bitcoin price", "inflation PH"]
 
 
+def test_planner_scrubs_email_and_phone_from_search_queries(monkeypatch):
+    import agent.planner as planner
+
+    fake = _FakeClient({
+        "language": "english",
+        "needs_personal_data": False,
+        "search_queries": ["contact me at aivann@example.com or +63 917 123 4567 bitcoin price"],
+    })
+    monkeypatch.setattr(planner, "get_client", lambda: fake)
+    plan = planner.plan_turn("bitcoin price")
+    assert plan["search_queries"] == ["contact me at or bitcoin price"]
+
+
 def test_planner_rejects_missing_tool_call(monkeypatch):
     import agent.planner as planner
 
