@@ -117,12 +117,26 @@ export default function LogPage() {
   const [category, setCategory] = useState("Other");
   const [walletId, setWalletId] = useState("");
   const [toWalletId, setToWalletId] = useState("");
+  const [feePct, setFeePct] = useState("");
   const [splits, setSplits] = useState<SplitRow[]>([]);
   const splitKeyRef = useRef(0);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
-  const cats = useMemo<Category[]>(() => (profile?.categories?.length ? profile.categories : [FALLBACK_CAT]), [profile]);
+  // Log categories = user's own budget categories + commitments (e.g. giving
+  // commitments like "Tithes & Offering") so manual entries can pick them.
+  const cats = useMemo<Category[]>(() => {
+    const base: Category[] = profile?.categories?.length ? [...profile.categories] : [];
+    const seen = new Set(base.map((c) => c.name.trim().toLowerCase()));
+    for (const cm of profile?.commitments || []) {
+      const name = String(cm.name || "").trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      const ck: CategoryKind = cm.kind === "giving" ? "giving" : "need";
+      base.push({ name, kind: ck, monthly_limit: 0 });
+      seen.add(name.toLowerCase());
+    }
+    return base.length ? base : [FALLBACK_CAT];
+  }, [profile]);
   const activeWallets = useMemo(() => wallets.filter((w) => !w.is_archived), [wallets]);
 
   // Wallet name → card colour, matching the Accounts stack. A transaction's
@@ -215,6 +229,7 @@ export default function LogPage() {
     setCategory(first.name);
     setWalletId("");
     setToWalletId("");
+    setFeePct("");
     setSplits([]);
     setFormError("");
     setSheetOpen(true);
@@ -387,7 +402,12 @@ export default function LogPage() {
     setTxType(t);
     setAmount(String(tx.amount));
     setItem(tx.item);
-    setKind(kindOf(profile as Profile, tx.category) || "need");
+    setKind(
+      cats.find((c) => c.name.toLowerCase() === String(tx.category || "").toLowerCase())?.kind ||
+        kindOf(profile as Profile, tx.category) ||
+        "need"
+    );
+    setFeePct(tx.fee_pct ? String(tx.fee_pct) : "");
     setCategory(
       tx.category || (t === "transfer" ? "Transfer" : t === "received" ? INCOME_CATS[0] : t === "borrowed" ? BORROW_CATS[0] : "Other")
     );
@@ -431,6 +451,7 @@ export default function LogPage() {
       setCategory("Transfer");
       return;
     }
+    setFeePct("");
     if (next === "received") {
       setCategory(INCOME_CATS[0]);
       return;
@@ -492,6 +513,9 @@ export default function LogPage() {
   const activeWallet = formWallets.find((w) => String(w.id) === walletId) ?? null;
   const toWallet = formWallets.find((w) => String(w.id) === toWalletId) ?? null;
   const totalAmount = num(amount);
+  const transferFeeRate = txType === "transfer" ? num(feePct) : 0;
+  const transferFeeAmount = Math.round(totalAmount * transferFeeRate) / 100;
+  const transferTotalDebit = Math.round((totalAmount + transferFeeAmount) * 100) / 100;
   const splitTotal = Math.round(splits.reduce((s, x) => s + num(x.amount), 0) * 100) / 100;
   const primaryRemainder = Math.round((totalAmount - splitTotal) * 100) / 100;
   const usedWalletIds = new Set<string>([walletId, ...splits.map((s) => s.walletId)].filter(Boolean));
@@ -528,10 +552,18 @@ export default function LogPage() {
       if (walletId === toWalletId) return setFormError("Pick two different accounts for a transfer.");
       const src = formWallets.find((w) => String(w.id) === walletId);
       const dst = formWallets.find((w) => String(w.id) === toWalletId);
+      const feeRate = num(feePct);
+      if (!Number.isFinite(feeRate) || feeRate < 0 || feeRate > 100) {
+        return setFormError("Transfer fee % must be between 0 and 100.");
+      }
+      const feeAmt = Math.round(amt * feeRate) / 100;
+      const totalDebit = Math.round((amt + feeAmt) * 100) / 100;
       // On edit the backend reverses the old transfer before checking funds;
       // only pre-check on a new online transfer where balances are final.
-      if (online && !editing && src && num(src.balance) + 0.005 < amt) {
-        return setFormError(`${src.name} only has ${peso(num(src.balance), 2)}. Can't move ${peso(amt, 2)}.`);
+      if (online && !editing && src && num(src.balance) + 0.005 < totalDebit) {
+        return setFormError(
+          `${src.name} only has ${peso(num(src.balance), 2)}. Can't move ${peso(amt, 2)}${feeAmt > 0 ? ` + ${peso(feeAmt, 2)} fee` : ""}.`
+        );
       }
       if (!name && dst) name = `Transfer to ${dst.name}`;
     }
@@ -572,6 +604,7 @@ export default function LogPage() {
             transaction_type: "transfer",
             wallet_id: Number(walletId),
             to_wallet_id: Number(toWalletId),
+            fee_pct: num(feePct),
           }
         : {
             item: name,
@@ -607,6 +640,7 @@ export default function LogPage() {
         category: txType === "transfer" ? "Transfer" : category,
         transaction_type: txType,
         wallet: walletLabel,
+        fee_pct: txType === "transfer" ? num(feePct) : 0,
         tx_timestamp: localTimestamp(),
         pending: true,
       };
@@ -630,6 +664,7 @@ export default function LogPage() {
             category: editCategory,
             wallet_id: Number(walletId),
             to_wallet_id: Number(toWalletId),
+            fee_pct: num(feePct),
           });
         } else {
           await api.transactions.update(editing.transaction_id, {
@@ -963,9 +998,27 @@ export default function LogPage() {
                       ))}
                     </select>
                   </label>
+                  <label className="block">
+                    <span className="mb-1.5 block text-[13px] font-medium text-[color:var(--purch-muted-ink)]">
+                      Transfer fee (%) <span className="font-normal text-[#8a8a96]">optional</span>
+                    </span>
+                    <input
+                      className="m-input"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      placeholder="e.g. 1"
+                      value={feePct}
+                      onChange={(e) => setFeePct(e.target.value)}
+                    />
+                  </label>
                   {activeWallet && toWallet ? (
                     <span className="block text-[12px] text-[color:var(--purch-taupe)]">
-                      Moves {peso(totalAmount, 2)} from {activeWallet.name} to {toWallet.name}. Both balances update; not counted as spending.
+                      {transferFeeAmount > 0
+                        ? `Fee ${transferFeeRate}% = ${peso(transferFeeAmount, 2)}. ${activeWallet.name} loses ${peso(transferTotalDebit, 2)}; ${toWallet.name} gets ${peso(totalAmount, 2)}.`
+                        : `Moves ${peso(totalAmount, 2)} from ${activeWallet.name} to ${toWallet.name}. Both balances update; not counted as spending.`}
                       {editing ? " Old accounts are corrected automatically." : ""}
                     </span>
                   ) : formWallets.length < 2 ? (

@@ -85,7 +85,7 @@ def get_user_categories(user_id: str) -> list[str]:
 
 def insert_transaction(user_id: str, raw_text: str, item: str, amount: float,
                        category: str, tx_date: str = None, wallet: str = None,
-                       transaction_type: str = "purchase") -> int:
+                       transaction_type: str = "purchase", fee_pct: float = 0.0) -> int:
     if amount <= 0:
         raise ValueError(f"amount must be positive, got {amount}")
     if not item or not category:
@@ -93,6 +93,7 @@ def insert_transaction(user_id: str, raw_text: str, item: str, amount: float,
 
     from app.services.db_backend import (
         _normalize_transaction_type,
+        supports_fee_column,
         supports_transaction_type,
     )
 
@@ -107,6 +108,10 @@ def insert_transaction(user_id: str, raw_text: str, item: str, amount: float,
         cols += ", transaction_type"
         vals += ", :tx_type"
         params["tx_type"] = tx_type
+    if supports_fee_column(engine):
+        cols += ", fee_pct"
+        vals += ", :fee_pct"
+        params["fee_pct"] = float(fee_pct or 0.0)
     if tx_date:
         cols += ", tx_timestamp"
         vals += ", :ts"
@@ -172,7 +177,7 @@ def query_transactions(user_id: str, category: str = None, category_mode: str = 
 
 def update_transaction(tx_id: int, user_id: str, **fields) -> bool:
     """Update specific fields of a transaction the user owns. Returns True if updated."""
-    allowed = {"item", "amount", "category", "wallet"}
+    allowed = {"item", "amount", "category", "wallet", "fee_pct"}
     updates = {k: v for k, v in fields.items() if k in allowed and v is not None}
     if not updates or not user_id:
         return False

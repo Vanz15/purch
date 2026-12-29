@@ -43,6 +43,27 @@ INFLOW_TYPES = ("received", "borrowed")
 VALID_TRANSACTION_TYPES = ("purchase", "given", "received", "lent", "borrowed", "transfer")
 _type_column_cache: dict[int, bool] = {}
 _wallet_column_cache: dict[int, bool] = {}
+_fee_column_cache: dict[int, bool] = {}
+
+
+def supports_fee_column(engine: Engine | None = None) -> bool:
+    """True when `transactions.fee_pct` exists (after migration)."""
+    try:
+        engine = engine or get_engine()
+    except Exception:
+        return False
+    key = id(engine)
+    if key in _fee_column_cache:
+        return _fee_column_cache[key]
+    try:
+        from sqlalchemy import inspect
+
+        columns = {str(c.get("name")) for c in inspect(engine).get_columns("transactions")}
+        ok = "fee_pct" in columns
+    except Exception:
+        ok = False
+    _fee_column_cache[key] = ok
+    return ok
 
 
 def supports_wallet_column(engine: Engine | None = None) -> bool:
@@ -85,9 +106,14 @@ def ensure_transaction_schema() -> bool:
                 "ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS "
                 "wallet text DEFAULT ''"
             ))
+            conn.execute(text(
+                "ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS "
+                "fee_pct numeric NOT NULL DEFAULT 0"
+            ))
         _type_column_cache.clear()
         _wallet_column_cache.clear()
-        logging.info("transactions schema verified (transaction_type, wallet).")
+        _fee_column_cache.clear()
+        logging.info("transactions schema verified (transaction_type, wallet, fee_pct).")
         return True
     except Exception as e:
         logging.warning(f"transactions schema auto-migration skipped: {e}")
@@ -345,6 +371,7 @@ def pg_insert_transaction(
     tx_date: Optional[str] = None,
     wallet: Optional[str] = None,
     transaction_type: str = "purchase",
+    fee_pct: float = 0.0,
 ) -> int:
     if amount is None or float(amount) <= 0:
         raise ValueError(f"amount must be positive, got {amount}")
@@ -372,6 +399,10 @@ def pg_insert_transaction(
         columns.append("wallet")
         values.append(":wallet")
         params["wallet"] = str(wallet)
+    if supports_fee_column(engine):
+        columns.append("fee_pct")
+        values.append(":fee_pct")
+        params["fee_pct"] = float(fee_pct or 0.0)
     if tx_date:
         columns.append("tx_timestamp")
         values.append("(:ts)::timestamp")
@@ -617,6 +648,7 @@ def pg_update_transaction(
     amount: Optional[float] = None,
     category: Optional[str] = None,
     wallet: Optional[str] = None,
+    fee_pct: Optional[float] = None,
 ) -> bool:
     if amount is not None and float(amount) <= 0:
         raise ValueError("amount must be positive")
@@ -638,6 +670,9 @@ def pg_update_transaction(
     if wallet is not None and supports_wallet_column(engine):
         sets.append("wallet = :wallet")
         params["wallet"] = str(wallet)
+    if fee_pct is not None and supports_fee_column(engine):
+        sets.append("fee_pct = :fee_pct")
+        params["fee_pct"] = float(fee_pct)
     if not sets:
         return False
     sql = (

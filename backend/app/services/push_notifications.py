@@ -383,12 +383,12 @@ def notify_budget_alert(user_id: str, category: str) -> dict:
         return {"sent": 0, "skipped": True}
 
     if threshold >= 100:
-        title = f"Budget Alert: {category} Over Limit"
-        body = f"You've spent ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{spent - limit:,.2f} over. Tap to review."
+        title = f"Budget Alert: {category} budget over limit"
+        body = f"You've spent ₱{spent:,.2f} of your ₱{limit:,.2f} {category} budget — ₱{spent - limit:,.2f} over. Tap to review."
     else:
         left = max(0.0, limit - spent)
-        title = f"Budget Alert: {category} at {round(spent / limit * 100)}%"
-        body = f"You've used ₱{spent:,.2f} of your ₱{limit:,.2f} budget — ₱{left:,.2f} left this month."
+        title = f"Budget Alert: {category} budget at {round(spent / limit * 100)}%"
+        body = f"You've used ₱{spent:,.2f} of your ₱{limit:,.2f} {category} budget — ₱{left:,.2f} left this month."
     result = notify_user(user_id, title, body, url="/home", tag=f"budget-{category}-{threshold}")
     result["threshold"] = threshold
     return result

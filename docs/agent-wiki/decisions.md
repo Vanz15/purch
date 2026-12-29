@@ -379,3 +379,10 @@
 
 - Logging Activity heatmap header action: warm amber pill (Flame icon + current consecutive check-in streak + "day(s) streak") on the right corner; currentStreak uses local dates, today not logged yet doesn't break streak until day ends.
 - Settings iOS overflow: ReminderTimesEditor input[type=time] was forcing rows/card wider than screen; .m-input now max-width 100%, min-width 0, box-sizing border-box; time/date/datetime inputs use appearance:none; reminder row wrapper + card overflow-hidden, min-w-0 max-w-full. Frontend build passes; SW purch-v13.
+
+## 2026-12-29 — 047 Transfer fee %, commitments as Log categories, HTML entity cleanup, clearer budget alerts (v035 / SW v14)
+
+- Transfer fee %: manual Log transfer form adds "Transfer fee (%) optional" input with note "Fee x% = ₱y. Source loses amount+fee; destination gets amount." Backend TransactionCreate/Update accept fee_pct (0-100), transactions.fee_pct auto-migrated (ensure_transaction_schema), wallet_backend.transfer / relink_transfer_wallets debit source amount+fee and credit destination amount (fee included in transfer_out ledger description); edit/re-link handles amount/fee/wallet atomically; offline queue/API types carry fee_pct; transaction list returns fee_pct.
+- Tithes & Offering not in Log categories: manual Log categories now merge profile.categories with commitments (giving -> Giving kind, debt/bill -> Need). Backend resolve_category now also checks profile categories + commitments (so chat resolves Tithes & Offering instead of Other). Budget alert copy now says "{Category} budget at x%" / "of your ₱limit {Category} budget" so budget name is explicit.
+- HTML entity in chat ("Tithes &amp; Offering"): LLM extraction now html.unescapes item + category_hint; resolve_category unescapes hint/existing names. Tests added for commitment match, extraction unescape, transfer fee math/relink.
+- Backend 165 passed, 32 skipped; frontend build passes. SW purch-v14; backend v035.

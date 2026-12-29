@@ -16,6 +16,7 @@ from app.services import wallet_backend as wallet_service
 from app.services.db_backend import (
     VALID_TRANSACTION_TYPES,
     get_engine,
+    supports_fee_column,
     supports_transaction_type,
     supports_wallet_column,
 )
@@ -43,6 +44,7 @@ class TransactionRow(BaseModel):
     transaction_type: str = "purchase"
     tx_timestamp: str = ""
     wallet: str = ""
+    fee_pct: float = 0.0
 
 
 @router.get("")
@@ -67,6 +69,7 @@ async def list_transactions(
 
     where = " AND ".join(clauses)
     type_expr = "COALESCE(transaction_type, 'purchase')" if supports_transaction_type(engine) else "'purchase'"
+    fee_expr = "COALESCE(fee_pct, 0)" if supports_fee_column(engine) else "0"
     rows = []
     try:
         with engine.connect() as conn:
@@ -75,7 +78,7 @@ async def list_transactions(
                 rows = conn.execute(
                     text(
                         f"SELECT id, item, amount, category, COALESCE(wallet, '') as wallet, "
-                        f"{type_expr} as transaction_type, tx_timestamp "
+                        f"{type_expr} as transaction_type, tx_timestamp, {fee_expr} as fee_pct "
                         f"FROM transactions WHERE {where} "
                         f"ORDER BY tx_timestamp DESC LIMIT :lim"
                     ),
@@ -89,7 +92,7 @@ async def list_transactions(
                 rows = conn.execute(
                     text(
                         f"SELECT id, item, amount, category, '' as wallet, "
-                        f"{type_expr} as transaction_type, tx_timestamp "
+                        f"{type_expr} as transaction_type, tx_timestamp, {fee_expr} as fee_pct "
                         f"FROM transactions WHERE {where} "
                         f"ORDER BY tx_timestamp DESC LIMIT :lim"
                     ),
@@ -132,6 +135,7 @@ async def list_transactions(
                 wallet=str(r[4] or ""),
                 transaction_type=str(r[5] or "purchase"),
                 tx_timestamp=_fmt(r[6]),
+                fee_pct=float(r[7] or 0) if len(r) > 7 else 0.0,
             )
         )
     return {
@@ -157,6 +161,8 @@ class TransactionCreate(BaseModel):
     # Income / borrowed only: extra wallets to split this amount into.
     splits: list[TransactionSplit] | None = None
     tx_date: str | None = None
+    # Transfer only: fee percentage added on top (destination gets `amount`).
+    fee_pct: float = 0.0
 
 
 @router.post("")
@@ -188,6 +194,13 @@ async def create_transaction(
     if not math.isfinite(amount) or amount <= 0:
         raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
     amount = round(amount, 2)
+    try:
+        fee_pct = float(body.fee_pct or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Transfer fee must be a number.")
+    if not math.isfinite(fee_pct) or fee_pct < 0 or fee_pct > 100:
+        raise HTTPException(status_code=400, detail="Transfer fee must be between 0 and 100 percent.")
+    fee_pct = round(fee_pct, 2)
     tx_date = None
     if body.tx_date:
         try:
@@ -205,11 +218,14 @@ async def create_transaction(
         dst = wallet_service.get_wallet(user_id, int(body.to_wallet_id))
         if src is None or dst is None:
             raise HTTPException(status_code=404, detail="Account not found.")
+        fee_amount = round(amount * fee_pct / 100.0, 2)
+        total_debit = round(amount + fee_amount, 2)
         available = float(src.get("balance") or 0)
-        if available + 0.005 < amount:
+        if available + 0.005 < total_debit:
+            fee_note = f" + ₱{wallet_service.money(fee_amount)} fee" if fee_amount > 0 else ""
             raise HTTPException(
                 status_code=400,
-                detail=f"{src['name']} only has ₱{wallet_service.money(available)}. Can't move ₱{wallet_service.money(amount)}.",
+                detail=f"{src['name']} only has ₱{wallet_service.money(available)}. Can't move ₱{wallet_service.money(amount)}{fee_note}.",
             )
         item = raw_item or f"Transfer to {dst['name']}"
         wallet_label = f"{src['name']} → {dst['name']}"
@@ -223,6 +239,7 @@ async def create_transaction(
                 tx_date=tx_date,
                 wallet=wallet_label,
                 transaction_type="transfer",
+                fee_pct=fee_pct,
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -230,9 +247,14 @@ async def create_transaction(
             logger.exception(f"transfer create failed: {e}")
             raise HTTPException(status_code=500, detail="Could not save transfer.")
         try:
-            updated_src, updated_dst = wallet_service.transfer(
-                user_id, int(src["id"]), int(dst["id"]), amount, transaction_id=tx_id
-            )
+            if fee_pct > 0:
+                updated_src, updated_dst = wallet_service.transfer(
+                    user_id, int(src["id"]), int(dst["id"]), amount, transaction_id=tx_id, fee_pct=fee_pct
+                )
+            else:
+                updated_src, updated_dst = wallet_service.transfer(
+                    user_id, int(src["id"]), int(dst["id"]), amount, transaction_id=tx_id
+                )
         except Exception as e:
             # Don't leave a transfer record whose balances never moved.
             try:
@@ -251,6 +273,8 @@ async def create_transaction(
             "transaction_type": "transfer",
             "wallet_balance": updated_src.get("balance"),
             "to_wallet_balance": updated_dst.get("balance"),
+            "fee_pct": fee_pct,
+            "fee_amount": fee_amount,
         }
 
     # ── Income / borrowed split across wallets ───────────────────────────
@@ -407,6 +431,7 @@ class TransactionUpdate(BaseModel):
     # together with to_wallet_id.
     wallet_id: int | None = None
     to_wallet_id: int | None = None
+    fee_pct: float | None = None
 
 
 @router.put("/{transaction_id}")
@@ -430,19 +455,23 @@ async def update_transaction(
         and body.category is None
         and body.wallet_id is None
         and body.to_wallet_id is None
+        and body.fee_pct is None
     ):
         raise HTTPException(status_code=400, detail="Nothing to update.")
     if body.amount is not None and (not math.isfinite(float(body.amount)) or float(body.amount) <= 0):
         raise HTTPException(status_code=400, detail="Amount must be greater than zero.")
+    if body.fee_pct is not None and (not math.isfinite(float(body.fee_pct)) or float(body.fee_pct) < 0 or float(body.fee_pct) > 100):
+        raise HTTPException(status_code=400, detail="Transfer fee must be between 0 and 100 percent.")
 
     engine = get_engine()
     wallet_expr = "COALESCE(wallet, '')" if supports_wallet_column(engine) else "''"
     type_expr = "COALESCE(transaction_type, 'purchase')" if supports_transaction_type(engine) else "'purchase'"
+    fee_expr = "COALESCE(fee_pct, 0)" if supports_fee_column(engine) else "0"
     try:
         with engine.connect() as conn:
             existing = conn.execute(
                 text(
-                    f"SELECT amount, item, {wallet_expr}, {type_expr}, category "
+                    f"SELECT amount, item, {wallet_expr}, {type_expr}, category, {fee_expr} "
                     "FROM transactions WHERE id = :id AND user_id = :uid"
                 ),
                 {"id": transaction_id, "uid": user_id},
@@ -458,8 +487,13 @@ async def update_transaction(
     old_wallet = str(existing[2] or "")
     tx_type = str(existing[3] or "purchase")
     old_category = str(existing[4] or "") if len(existing) > 4 else ""
+    old_fee_pct = float(existing[5] or 0) if len(existing) > 5 else 0.0
+    if tx_type != "transfer" and body.fee_pct not in (None, 0, 0.0):
+        raise HTTPException(status_code=400, detail="Transfer fee is only for transfers.")
     new_amount = float(body.amount) if body.amount is not None else old_amount
     amount_changed = body.amount is not None and abs(new_amount - old_amount) > 1e-9
+    new_fee_pct = float(body.fee_pct) if body.fee_pct is not None else old_fee_pct
+    fee_changed = body.fee_pct is not None and abs(new_fee_pct - old_fee_pct) > 1e-9
     wallet_requested = body.wallet_id is not None or body.to_wallet_id is not None
 
     new_wallet_label: str | None = None
@@ -500,42 +534,48 @@ async def update_transaction(
     wallet_changed = new_wallet_label is not None and new_wallet_label != old_wallet
     updated = False
     try:
-        if tx_type == "transfer" and wallet_changed:
-            # Ledger first: the new source account must have enough after the
-            # old transfer is reversed. A rejected relink leaves both row and
-            # balances untouched.
-            if amount_changed:
-                wallet_service.revise_transaction_wallet(user_id, transaction_id, old_amount, new_amount)
-            try:
-                wallet_service.relink_transfer_wallets(
-                    user_id,
+        if tx_type == "transfer":
+            if wallet_changed or amount_changed or fee_changed:
+                # Ledger first: reverses old transfer rows and reapplies with
+                # new wallets/amount/fee atomically; failure leaves balances untouched.
+                try:
+                    if fee_changed or new_fee_pct > 0:
+                        wallet_service.relink_transfer_wallets(
+                            user_id,
+                            transaction_id,
+                            int(transfer_from["id"]) if transfer_from else None,
+                            int(transfer_to["id"]) if transfer_to else None,
+                            new_amount,
+                            new_fee_pct,
+                        )
+                    else:
+                        wallet_service.relink_transfer_wallets(
+                            user_id,
+                            transaction_id,
+                            int(transfer_from["id"]) if transfer_from else None,
+                            int(transfer_to["id"]) if transfer_to else None,
+                            new_amount,
+                        )
+                except ValueError as e:
+                    raise HTTPException(status_code=400, detail=str(e))
+                updated = backend.update_transaction(
                     transaction_id,
-                    int(transfer_from["id"]),
-                    int(transfer_to["id"]),
-                    new_amount,
+                    user_id=user_id,
+                    item=body.item,
+                    amount=body.amount if amount_changed else None,
+                    category=body.category if body.category is not None else None,
+                    wallet=new_wallet_label if wallet_changed else None,
+                    fee_pct=new_fee_pct if fee_changed else None,
                 )
-            except ValueError as e:
-                if amount_changed:
-                    try:
-                        wallet_service.revise_transaction_wallet(user_id, transaction_id, new_amount, old_amount)
-                    except Exception:
-                        logger.exception("could not restore transfer amount after relink failure")
-                raise HTTPException(status_code=400, detail=str(e))
-            except Exception:
-                if amount_changed:
-                    try:
-                        wallet_service.revise_transaction_wallet(user_id, transaction_id, new_amount, old_amount)
-                    except Exception:
-                        logger.exception("could not restore transfer amount after relink error")
-                raise
-            updated = backend.update_transaction(
-                transaction_id,
-                user_id=user_id,
-                item=body.item,
-                amount=body.amount,
-                category=body.category,
-                wallet=new_wallet_label,
-            )
+            else:
+                updated = backend.update_transaction(
+                    transaction_id,
+                    user_id=user_id,
+                    item=body.item,
+                    amount=body.amount,
+                    category=body.category,
+                    wallet=new_wallet_label if wallet_changed else None,
+                )
         else:
             updated = backend.update_transaction(
                 transaction_id,

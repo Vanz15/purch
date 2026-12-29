@@ -20,6 +20,7 @@ export interface QueuedTxBody {
   wallet_id?: number | null;
   to_wallet_id?: number | null;
   splits?: { wallet_id: number; amount: number }[];
+  fee_pct?: number;
   tx_date?: string;
 }
 

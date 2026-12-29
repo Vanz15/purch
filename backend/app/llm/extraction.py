@@ -138,7 +138,12 @@ def extract_transaction(message: str, history: list[dict] | None = None) -> dict
         return None  # segment wasn't a transaction — caller decides how to respond
 
     args = json.loads(tool_calls[0].function.arguments)
-    item = args["item"].strip().lower()
+    import html as _html
+
+    def _plain(v: object) -> str:
+        return " ".join(_html.unescape(str(v or "")).split())
+
+    item = _plain(args["item"]).lower()
     amount = float(args["amount"])
 
     # Defensive check: reject vague/placeholder items that indicate the
@@ -169,9 +174,9 @@ def extract_transaction(message: str, history: list[dict] | None = None) -> dict
         transaction_type = "purchase"
 
     return {
-            "item": args["item"],
+            "item": _plain(args["item"]),
             "amount": amount,
-            "category_hint": (args.get("category_hint") or "Other").strip(),
+            "category_hint": _plain(args.get("category_hint") or "Other"),
             "transaction_type": transaction_type,
             "currency": currency,
             "tx_date": resolve_date_reference(args.get("date_reference")),

@@ -577,6 +577,7 @@ def transfer(
     to_id: int,
     amount: float,
     transaction_id: int | None = None,
+    fee_pct: float = 0.0,
 ) -> tuple[dict, dict]:
     """Move money between two of the user's wallets, atomically.
 
@@ -589,6 +590,9 @@ def transfer(
     amt = round(float(amount or 0.0), 2)
     if amt <= 0:
         raise ValueError("Amount must be more than ₱0.00.")
+    pct = max(0.0, float(fee_pct or 0.0))
+    fee = round(amt * pct / 100.0, 2)
+    total = round(amt + fee, 2)
     if int(from_id) == int(to_id):
         raise ValueError("Need two different wallets. Source and destination same.")
     engine = _engine()
@@ -598,10 +602,11 @@ def transfer(
     dst = get_wallet(user_id, to_id)
     if src is None or dst is None:
         raise ValueError("That wallet no longer exists.")
-    if float(src["balance"]) + 0.005 < amt:
+    if float(src["balance"]) + 0.005 < total:
+        fee_note = f" + ₱{money(fee)} fee" if fee > 0 else ""
         raise ValueError(
             f"“{src['name']}” only has ₱{money(float(src['balance']))}. "
-            f"Can't move ₱{money(amt)}."
+            f"Can't move ₱{money(amt)}{fee_note}."
         )
     now = datetime.utcnow()
     with engine.begin() as conn:
@@ -610,7 +615,7 @@ def transfer(
                 "UPDATE wallets SET balance = balance - :amt, updated_at = :ts "
                 "WHERE id = :id AND user_id = :uid"
             ),
-            {"amt": amt, "ts": now, "id": int(from_id), "uid": user_id},
+            {"amt": total, "ts": now, "id": int(from_id), "uid": user_id},
         )
         conn.execute(
             text(
@@ -619,8 +624,9 @@ def transfer(
             ),
             {"amt": amt, "ts": now, "id": int(to_id), "uid": user_id},
         )
+        fee_desc = f" (fee {pct:g}% = ₱{money(fee)})" if fee > 0 else ""
         for wid, delta, etype, desc in (
-            (int(from_id), -amt, "transfer_out", f"Transfer to {dst['name']}"[:180]),
+            (int(from_id), -total, "transfer_out", f"Transfer to {dst['name']}{fee_desc}"[:180]),
             (int(to_id), amt, "transfer_in", f"Transfer from {src['name']}"[:180]),
         ):
             conn.execute(
@@ -796,20 +802,23 @@ def relink_transaction_wallet(
 def relink_transfer_wallets(
     user_id: str,
     transaction_id: int,
-    new_from_id: int,
-    new_to_id: int,
+    new_from_id: int | None,
+    new_to_id: int | None,
     amount: float,
+    fee_pct: float = 0.0,
 ) -> None:
     """Re-point a transfer entry at new source/destination wallets.
 
     Reverses the old two ledger rows, checks the new source has enough after
     the reversal, then writes fresh transfer_out / transfer_in rows. Atomic.
+    When wallet ids are None, keeps the existing source/destination.
     """
     amt = round(abs(float(amount or 0.0)), 2)
     if amt <= 0:
         raise ValueError("Amount must be greater than zero.")
-    if int(new_from_id) == int(new_to_id):
-        raise ValueError("Need two different wallets. Source and destination same.")
+    pct = max(0.0, float(fee_pct or 0.0))
+    fee = round(amt * pct / 100.0, 2)
+    total = round(amt + fee, 2)
     engine = _engine()
     if engine is None:
         raise RuntimeError("Wallet storage is unavailable.")
@@ -822,6 +831,14 @@ def relink_transfer_wallets(
             ),
             {"uid": user_id, "txid": int(transaction_id)},
         ).all()
+        old_from = next((int(w) for _, w, d in rows if float(d or 0) < 0), None)
+        old_to = next((int(w) for _, w, d in rows if float(d or 0) > 0), None)
+        from_id = int(new_from_id) if new_from_id else old_from
+        to_id = int(new_to_id) if new_to_id else old_to
+        if from_id is None or to_id is None:
+            raise ValueError("Could not find the original transfer accounts.")
+        if int(from_id) == int(to_id):
+            raise ValueError("Need two different wallets. Source and destination same.")
         for ledger_id, wallet_id, old_delta in rows:
             conn.execute(
                 text(
@@ -836,36 +853,38 @@ def relink_transfer_wallets(
             )
         src = conn.execute(
             text("SELECT id, name, balance FROM wallets WHERE id = :id AND user_id = :uid"),
-            {"id": int(new_from_id), "uid": user_id},
+            {"id": from_id, "uid": user_id},
         ).first()
         dst = conn.execute(
             text("SELECT id, name, balance FROM wallets WHERE id = :id AND user_id = :uid"),
-            {"id": int(new_to_id), "uid": user_id},
+            {"id": to_id, "uid": user_id},
         ).first()
         if src is None or dst is None:
             raise ValueError("That wallet no longer exists.")
         available = float(src[2] or 0.0)
-        if available + 0.005 < amt:
+        if available + 0.005 < total:
+            fee_note = f" + ₱{money(fee)} fee" if fee > 0 else ""
             raise ValueError(
-                f"{src[1]} only has ₱{money(available)}. Can't move ₱{money(amt)}."
+                f"{src[1]} only has ₱{money(available)}. Can't move ₱{money(amt)}{fee_note}."
             )
         conn.execute(
             text(
                 "UPDATE wallets SET balance = balance - :amt, updated_at = :ts "
                 "WHERE id = :id AND user_id = :uid"
             ),
-            {"amt": amt, "ts": now, "id": int(new_from_id), "uid": user_id},
+            {"amt": total, "ts": now, "id": from_id, "uid": user_id},
         )
         conn.execute(
             text(
                 "UPDATE wallets SET balance = balance + :amt, updated_at = :ts "
                 "WHERE id = :id AND user_id = :uid"
             ),
-            {"amt": amt, "ts": now, "id": int(new_to_id), "uid": user_id},
+            {"amt": amt, "ts": now, "id": to_id, "uid": user_id},
         )
+        fee_desc = f" (fee {pct:g}% = ₱{money(fee)})" if fee > 0 else ""
         for wid, delta, etype, desc in (
-            (int(new_from_id), -amt, "transfer_out", f"Transfer to {dst[1]}"[:180]),
-            (int(new_to_id), amt, "transfer_in", f"Transfer from {src[1]}"[:180]),
+            (from_id, -total, "transfer_out", f"Transfer to {dst[1]}{fee_desc}"[:180]),
+            (to_id, amt, "transfer_in", f"Transfer from {src[1]}"[:180]),
         ):
             conn.execute(
                 text(

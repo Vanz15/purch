@@ -440,6 +440,7 @@ export interface TransactionRow {
   category: string;
   transaction_type?: string;
   wallet?: string;
+  fee_pct?: number;
   tx_timestamp: string;
   /** True for an offline-created row waiting to sync. */
   pending?: boolean;
@@ -575,6 +576,7 @@ export const api = {
       wallet_id?: number | null;
       to_wallet_id?: number | null;
       splits?: { wallet_id: number; amount: number }[];
+      fee_pct?: number;
       tx_date?: string;
     }) =>
       // Not retried: a retried POST could duplicate an entry.
@@ -585,10 +587,12 @@ export const api = {
           transaction_ids?: number[];
           transaction_type?: string;
           wallet_balance?: number | null;
+          fee_pct?: number;
+          fee_amount?: number;
         }>,
         "transactions", "analytics", "wallets"
       ),
-    update: (id: number, body: { item?: string; amount?: number; category?: string; wallet_id?: number; to_wallet_id?: number }) =>
+    update: (id: number, body: { item?: string; amount?: number; category?: string; wallet_id?: number; to_wallet_id?: number; fee_pct?: number }) =>
       after(
         retryFetch(`/api/transactions/${id}`, {
           method: "PUT",

@@ -49,13 +49,15 @@ def env(monkeypatch):
         state["balances"][wallet_id] = round(state["balances"][wallet_id] + sign * amount, 2)
         return wallet(wallet_id)
 
-    def fake_transfer(user_id, from_id, to_id, amount, transaction_id=None):
-        state["transfers"].append((user_id, from_id, to_id, amount, transaction_id))
+    def fake_transfer(user_id, from_id, to_id, amount, transaction_id=None, fee_pct=0.0):
+        rec = (user_id, from_id, to_id, amount, transaction_id)
+        state["transfers"].append(rec + (fee_pct,) if fee_pct else rec)
         if from_id not in state["names"] or to_id not in state["names"]:
             raise ValueError("That wallet no longer exists.")
-        if state["balances"][from_id] + 0.005 < amount:
+        total = round(amount + round(amount * fee_pct / 100.0, 2), 2)
+        if state["balances"][from_id] + 0.005 < total:
             raise ValueError("Not enough balance.")
-        state["balances"][from_id] = round(state["balances"][from_id] - amount, 2)
+        state["balances"][from_id] = round(state["balances"][from_id] - total, 2)
         state["balances"][to_id] = round(state["balances"][to_id] + amount, 2)
         return wallet(from_id), wallet(to_id)
 
@@ -271,6 +273,50 @@ def _wallets_for_update(monkeypatch):
     monkeypatch.setattr(tx.wallet_service, "get_wallet", lambda uid, wid: wallets.get(int(wid)))
 
 
+def test_transfer_create_with_fee_pct_charges_source_and_stores_fee(env):
+    res = asyncio.run(tx.create_transaction(
+        tx.TransactionCreate(
+            item="", amount=300, transaction_type="transfer",
+            wallet_id=1, to_wallet_id=2, fee_pct=1.5,
+        ),
+        user_id="alice",
+    ))
+    assert res["fee_pct"] == 1.5
+    assert res["fee_amount"] == 4.5
+    assert env["inserts"][0]["fee_pct"] == 1.5
+    assert env["transfers"] == [("alice", 1, 2, 300.0, env["inserts"][0]["id"], 1.5)]
+    assert env["balances"][1] == 695.5  # 1000 - 300 - 4.5 fee
+    assert env["balances"][2] == 550.0  # gets full 300
+
+
+def test_transfer_rejects_fee_out_of_range(env):
+    assert _status(lambda: asyncio.run(tx.create_transaction(
+        tx.TransactionCreate(item="", amount=100, transaction_type="transfer", wallet_id=1, to_wallet_id=2, fee_pct=101),
+        user_id="alice",
+    ))) == 400
+
+
+def test_transfer_wallet_fee_applied_and_relinked(tmp_path, monkeypatch):
+    engine, wb = _relink_engine(tmp_path, monkeypatch)
+    src, dst = wb.transfer("alice", 1, 2, 300, transaction_id=9200, fee_pct=1.5)
+    assert src["balance"] == 695.5 and dst["balance"] == 800.0
+    with engine.connect() as conn:
+        rows = conn.execute(tx.text(
+            "SELECT wallet_id, amount_delta, entry_type, description FROM wallet_ledger WHERE transaction_id = 9200 ORDER BY wallet_id"
+        )).all()
+    assert rows[0][0] == 1 and rows[0][1] == -304.5 and rows[0][2] == "transfer_out" and "fee 1.5%" in rows[0][3]
+    assert rows[1][0] == 2 and rows[1][1] == 300.0 and rows[1][2] == "transfer_in"
+    # Fee change + new source wallet: relink reverses old rows, reapplies 200 + 2% fee.
+    wb.relink_transfer_wallets("alice", 9200, 3, 2, 200, 2.0)
+    with engine.connect() as conn:
+        bals = dict(conn.execute(tx.text("SELECT id, balance FROM wallets")).all())
+        rows = conn.execute(tx.text(
+            "SELECT wallet_id, amount_delta FROM wallet_ledger WHERE transaction_id = 9200 ORDER BY wallet_id"
+        )).all()
+    assert bals == {1: 1000.0, 2: 700.0, 3: 196.0}
+    assert [tuple(r) for r in rows] == [(2, 200.0), (3, -204.0)]
+
+
 def test_update_transaction_can_move_entry_to_another_wallet_or_unlink(monkeypatch):
     _wallets_for_update(monkeypatch)
     calls = _update_env(monkeypatch, (1000.0, "Salary", "GCash", "received"))
@@ -315,7 +361,7 @@ def test_update_transfer_can_change_both_wallets_and_amount(monkeypatch):
         user_id="alice",
     ))
     assert res["wallet"] == "Cash → BPI Savings"
-    assert calls["revise"] == [(80, 500.0, 700.0)]
+    assert calls["revise"] == []  # relink handles amount + fee atomically
     assert calls["relink_transfer"] == [(80, 3, 2, 700.0)]
     assert calls["update"][0]["wallet"] == "Cash → BPI Savings"
     assert calls["update"][0]["amount"] == 700
@@ -334,8 +380,8 @@ def test_update_transfer_insufficient_funds_reverts_amount_and_skips_row(monkeyp
         tx.TransactionUpdate(item="Transfer", amount=1200, category="Transfer", wallet_id=3, to_wallet_id=2),
         user_id="alice",
     ))) == 400
-    # Amount was revised forward for the attempt, then restored.
-    assert calls["revise"] == [(81, 1000.0, 1200.0), (81, 1200.0, 1000.0)]
+    # Relink is atomic: rejected attempt leaves row and balances untouched.
+    assert calls["revise"] == []
     assert calls["update"] == []
 
 
@@ -465,9 +511,10 @@ def test_ensure_transaction_schema_runs_idempotent_alters(monkeypatch):
     monkeypatch.setattr(db_backend, "USE_POSTGRES", True)
     monkeypatch.setattr(db_backend, "get_engine", lambda: _Engine())
     assert db_backend.ensure_transaction_schema() is True
-    assert len(executed) == 2
+    assert len(executed) == 3
     assert "ADD COLUMN IF NOT EXISTS transaction_type" in executed[0]
     assert "ADD COLUMN IF NOT EXISTS wallet" in executed[1]
+    assert "ADD COLUMN IF NOT EXISTS fee_pct" in executed[2]
 
 
 def test_ensure_wallet_sequences_runs_both_do_blocks(monkeypatch):
