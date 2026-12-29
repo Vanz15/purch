@@ -84,7 +84,18 @@ _BING_NEWS_RSS = "https://www.bing.com/news/search?format=rss&setlang=en&cc=PH&q
 _GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?hl=en-PH&gl=PH&ceid=PH:en&q="
 _FX_API = "https://open.er-api.com/v6/latest/"
 _CRYPTO_API = "https://api.coingecko.com/api/v3/simple/price"
+_COINPAPRIKA_API = "https://api.coinpaprika.com/v1/tickers"
 _YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/"
+_COINPAPRIKA_IDS = {
+    "bitcoin": "btc-bitcoin",
+    "ethereum": "eth-ethereum",
+    "solana": "sol-solana",
+    "ripple": "xrp-xrp",
+    "dogecoin": "doge-dogecoin",
+    "cardano": "ada-cardano",
+    "binancecoin": "bnb-binance-coin",
+    "tether": "usdt-tether",
+}
 # alias -> (coingecko id, yahoo symbol, display name); longer aliases first.
 _CRYPTO_ALIASES = {
     "bitcoin": ("bitcoin", "BTC-USD", "Bitcoin"),
@@ -268,11 +279,24 @@ def _fmt_change(change: float) -> str:
     return f"24h {change:+.2f}%"
 
 
+def _crypto_entry(label: str, usd: object, php: object = None, chg: object = None) -> str:
+    if not isinstance(usd, (int, float)):
+        return ""
+    bits = [f"{label} = ${float(usd):,.2f}"]
+    if isinstance(php, (int, float)):
+        bits.append(f"₱{float(php):,.2f}")
+    if isinstance(chg, (int, float)):
+        bits.append(_fmt_change(float(chg)))
+    return "; ".join(bits)
+
+
 def _crypto_line(query: str) -> str:
-    """Exact live crypto prices from CoinGecko (Yahoo Finance as backup)."""
+    """Exact live crypto prices; tries several public APIs since shared hosts get 429s."""
     matches = _crypto_matches(query)
     if not matches:
         return ""
+
+    # 1) CoinGecko (USD/PHP/24h in one call).
     ids = ",".join(m[0] for m in matches)
     url = (
         f"{_CRYPTO_API}?ids={urllib.parse.quote(ids, safe=',')}"
@@ -280,27 +304,40 @@ def _crypto_line(query: str) -> str:
     )
     try:
         data = _fetch_json(url, timeout=6.0)
-        parts: list[str] = []
+        parts = []
         for cid, _symbol, label in matches:
             row = data.get(cid) or {}
-            usd = row.get("usd")
-            if not isinstance(usd, (int, float)):
-                continue
-            bits = [f"{label} = ${float(usd):,.2f}"]
-            php = row.get("php")
-            if isinstance(php, (int, float)):
-                bits.append(f"₱{float(php):,.2f}")
-            chg = row.get("usd_24h_change")
-            if isinstance(chg, (int, float)):
-                bits.append(_fmt_change(float(chg)))
-            parts.append("; ".join(bits))
+            line = _crypto_entry(label, row.get("usd"), row.get("php"), row.get("usd_24h_change"))
+            if line:
+                parts.append(line)
         if parts:
             return "CRYPTO PRICE (live, fetched just now; source: coingecko.com): " + " | ".join(parts)
         logger.warning("web lookup coingecko returned no usable rows for %s", ids)
     except Exception as exc:
         logger.warning("web lookup coingecko failed: %s: %s", type(exc).__name__, exc)
 
-    # Yahoo Finance fallback (spot price + previous close; PHP via PHP=X).
+    # 2) CoinPaprika (Render's shared IP gets 429 from CoinGecko/Yahoo).
+    try:
+        parts = []
+        for cid, _symbol, label in matches:
+            pid = _COINPAPRIKA_IDS.get(cid)
+            if not pid:
+                continue
+            data = _fetch_json(f"{_COINPAPRIKA_API}/{pid}?quotes=USD,PHP", timeout=6.0)
+            quotes = data.get("quotes") or {}
+            usd_q = quotes.get("USD") or {}
+            php_q = quotes.get("PHP") or {}
+            line = _crypto_entry(
+                label, usd_q.get("price"), php_q.get("price"), usd_q.get("percent_change_24h")
+            )
+            if line:
+                parts.append(line)
+        if parts:
+            return "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): " + " | ".join(parts)
+    except Exception as exc:
+        logger.warning("web lookup coinpaprika failed: %s: %s", type(exc).__name__, exc)
+
+    # 3) Yahoo Finance (spot price + previous close; PHP via PHP=X).
     fx_php: float | None = None
     try:
         fx_data = _fetch_json(f"{_YAHOO_CHART}PHP=X?range=1d&interval=1d", timeout=5.0)
@@ -319,13 +356,15 @@ def _crypto_line(query: str) -> str:
             price = meta.get("regularMarketPrice")
             if not isinstance(price, (int, float)):
                 continue
-            bits = [f"{label} = ${float(price):,.2f}"]
-            if fx_php:
-                bits.append(f"₱{float(price) * fx_php:,.2f}")
             prev = meta.get("chartPreviousClose") or meta.get("previousClose")
-            if isinstance(prev, (int, float)) and prev > 0:
-                bits.append(_fmt_change((float(price) - float(prev)) / float(prev) * 100.0))
-            parts.append("; ".join(bits))
+            chg = (
+                (float(price) - float(prev)) / float(prev) * 100.0
+                if isinstance(prev, (int, float)) and prev > 0
+                else None
+            )
+            line = _crypto_entry(label, price, float(price) * fx_php if fx_php else None, chg)
+            if line:
+                parts.append(line)
         except Exception as exc:
             logger.warning("web lookup yahoo %s failed: %s: %s", symbol, type(exc).__name__, exc)
     if parts:
@@ -416,6 +455,7 @@ def _probe_url(label: str, url: str, timeout: float = 5.0) -> dict:
             "ok": bool(status is None or 200 <= int(status) < 300),
             "status": status,
             "bytes": len(body),
+            "items": len(_ITEM_RE.findall(body.decode("utf-8", "replace"))),
             "ms": round((time.perf_counter() - started) * 1000),
         }
     except Exception as exc:
@@ -431,6 +471,7 @@ def probe() -> dict:
     """Diagnostic: try each fixed live-data source from this server."""
     targets = [
         ("coingecko", f"{_CRYPTO_API}?ids=bitcoin&vs_currencies=usd,php"),
+        ("coinpaprika", f"{_COINPAPRIKA_API}/btc-bitcoin?quotes=USD,PHP"),
         ("yahoo", f"{_YAHOO_CHART}BTC-USD?range=1d&interval=1d"),
         ("fx", f"{_FX_API}USD"),
         ("bing_news", f"{_BING_NEWS_RSS}bitcoin"),

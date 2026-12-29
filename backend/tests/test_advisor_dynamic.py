@@ -166,6 +166,27 @@ def test_search_web_prepends_live_crypto_price(monkeypatch):
     assert "Bitcoin moves higher" in out
 
 
+def test_crypto_price_falls_back_to_coinpaprika_when_coingecko_429(monkeypatch):
+    def fake_urlopen(req, timeout=0, **kwargs):
+        if "coingecko.com" in req.full_url:
+            raise OSError("429 Too Many Requests")
+        if "coinpaprika.com" in req.full_url:
+            return _Resp(json.dumps({
+                "quotes": {
+                    "USD": {"price": 49000, "percent_change_24h": 1.5},
+                    "PHP": {"price": 3150000},
+                }
+            }).encode("utf-8"))
+        return _Resp(_rss([]))
+
+    monkeypatch.setattr(web_lookup.urllib.request, "urlopen", fake_urlopen)
+    out = web_lookup.search_web("what is the price of bitcoin right now")
+    assert out.startswith(
+        "CRYPTO PRICE (live, fetched just now; source: coinpaprika.com): "
+        "Bitcoin = $49,000.00; ₱3,150,000.00; 24h +1.50%"
+    )
+
+
 def test_crypto_price_falls_back_to_yahoo_finance(monkeypatch):
     def fake_urlopen(req, timeout=0, **kwargs):
         url = req.full_url

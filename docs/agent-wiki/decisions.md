@@ -280,3 +280,10 @@
 - Likely Render-only failure: web_lookup used urllib.request.urlopen with default SSL context; Render's Python image may lack a system CA bundle for urllib while openai/httpx succeed via certifi/truststore. v022 adds `_open_url()` using `ssl.create_default_context(cafile=certifi.where())` (fallback to system context) for all FX/crypto/RSS fetches.
 - Added public diagnostic GET /health/web -> web_lookup.probe(): per-source status/bytes/ms or exact error for coingecko, yahoo, fx, bing_news, google_news, plus ca source, proxy_configured, version. Fixed source list, no user input, safe to expose.
 - Backend version 022. Tests 119 passed, 25 skipped. Local probe: all 5 sources 200 OK with certifi. Render deploy needed; call https://purch-api.onrender.com/health/web to see exactly what Render can reach.
+
+## 2026-12-29 — 034 Render web probe: Bing/Google/FX 200, CoinGecko+Yahoo 429; add CoinPaprika + /health/web?q= (v023)
+
+- Live v022 /health/web from Render: ca=certifi, proxy_configured=false; coingecko HTTP 429, yahoo HTTP 429 (shared Render IP rate-limited), fx 200 (458ms), bing_news 200 (12093 bytes), google_news 200 (100000 bytes read).
+- v023 adds CoinPaprika as crypto price fallback between CoinGecko and Yahoo (USD/PHP/24h change, per-coin ticker endpoint; verified locally). `_crypto_line` now tries CoinGecko -> CoinPaprika -> Yahoo; shared `_crypto_entry` formatting.
+- `/health/web` now supports `?q=<question>`: runs web_lookup.search_web(q), returns needs_web, search_len, search_preview plus per-source probe; probe reports RSS `items` count and includes coinpaprika. Lets us verify actual Render web lookup output directly without user chat auth.
+- Backend version 023. Tests 120 passed, 25 skipped. Render deploy needed; verify via https://purch-api.onrender.com/health/web?q=what%20is%20the%20price%20of%20bitcoin%20right%20now
