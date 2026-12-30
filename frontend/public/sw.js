@@ -1,5 +1,5 @@
 /* Purch service worker: offline app shell, static asset cache, web push. */
-const VERSION = "purch-v16";
+const VERSION = "purch-v17";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 const RSC_CACHE = `${VERSION}-rsc`;

@@ -4,8 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { MessageCircle, Home, Wallet, ReceiptText, Plus } from "lucide-react";
 import { OfflineSync } from "@/components/OfflineSync";
-import { signOutPurch } from "@/lib/signout";
-import { createContext, useContext, useCallback, useRef, useEffect, useState, useMemo } from "react";
+import { createContext, useContext, useCallback, useEffect, useRef, useState, useMemo } from "react";
 
 // Shared class fragments matching the Purch redesign palette + type scale.
 
@@ -103,10 +102,7 @@ export function ToneChip({ tone }: { tone: string }) {
   );
 }
 
-import { PanelLeftClose, PanelLeftOpen, LogOut } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
-
-// Dock order: Home · Wallets · + · Chat · Log. Plan lives behind the profile icon.
+// Dock order: Home · Wallets · + · Chat · Logs. Plan lives behind the profile icon.
 const NAV = [
   { href: "/wallets", label: "Wallets", icon: Wallet },
   { href: "/chat", label: "Chat", icon: MessageCircle },
@@ -158,172 +154,13 @@ export function MobileDock({ active }: { active?: string }) {
 export function PageShell({
   children,
   active,
-  sidebar,
 }: {
   children: React.ReactNode;
   active?: string;
-  sidebar?: React.ReactNode;
 }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [identity, setIdentity] = useState<{ label: string; email: string; detail: string }>({
-    label: "",
-    email: "",
-    detail: "",
-  });
-  const initial = identity.label ? identity.label.charAt(0).toUpperCase() : "G";
-
-  // Close menu on outside click
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    }
-    if (menuOpen) document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [menuOpen]);
-
-  // On small screens the sidebar is a slide-in drawer (closed by default);
-  // on desktop it's a persistent left column (open by default).
-  useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setSidebarOpen(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.user) {
-        const u = data.session.user;
-        const name =
-          (u.user_metadata?.full_name as string | undefined) ||
-          (u.user_metadata?.name as string | undefined) ||
-          u.email ||
-          "Account";
-        setIdentity({ label: name, email: u.email || "", detail: u.email || name });
-      }
-    });
-  }, []);
-
-  function signOut() {
-    void signOutPurch();
-  }
-
   return (
     <div className="flex h-[100dvh] flex-col overflow-hidden bg-[color:var(--purch-bg)] md:h-[calc(100dvh-24px)]">
-      {/* Dark floating pill navbar (desktop / tablet; phones use MobileDock) */}
-      <header
-        className="purch-topnav"
-        style={{
-          position: "fixed", top: 12, left: 0, right: 0, zIndex: 30,
-          display: "flex", justifyContent: "center",
-          padding: "0 12px",
-        }}
-      >
-        <nav style={{
-          display: "flex", alignItems: "center", gap: 4,
-          background: "#1a1a2e", borderRadius: 9999,
-          padding: "6px 6px 6px 12px",
-          boxShadow: "0 4px 24px rgba(0,0,0,0.2)",
-          flexShrink: 1,
-        }}>
-          {/* Logo */}
-          <Link href="/home" aria-label="Go to Home" style={{ display: "flex", alignItems: "center", gap: 6, textDecoration: "none", marginRight: 8 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/icon-192.png"
-              alt="Purch"
-              width={28}
-              height={28}
-              style={{ width: 28, height: 28, borderRadius: "50%", display: "block", background: "#fff" }}
-            />
-          </Link>
-
-          {/* Nav links — icons only on small screens, icons+text on sm+ */}
-          <div className="flex items-center gap-1">
-          {NAV.map((n) => {
-            const isActive = active === n.href;
-            const Icon = n.icon;
-            return (
-              <Link
-                key={n.href}
-                href={n.href}
-                style={{
-                  fontSize: 13, fontWeight: 500,
-                  color: isActive ? "#fff" : "rgba(255,255,255,0.7)",
-                  padding: "5px 10px", borderRadius: 9999,
-                  letterSpacing: "-0.023em", textDecoration: "none",
-                  background: isActive ? "rgba(255,255,255,0.12)" : "transparent",
-                  transition: "all 0.15s",
-                  display: "flex", alignItems: "center", gap: 5,
-                }}
-              >
-                <Icon size={15} />
-                <span className="hidden sm:inline">{n.label}</span>
-              </Link>
-            );
-          })}
-          </div>
-
-          {/* Profile button */}
-          <div ref={menuRef} style={{ position: "relative" }}>
-            <button
-              onClick={() => setMenuOpen(!menuOpen)}
-              className="purch-btn-primary"
-              style={{
-                display: "flex", alignItems: "center", gap: 8,
-                padding: "6px 12px 6px 6px",
-                borderRadius: 9999, border: "none", cursor: "pointer",
-                fontSize: 13, fontWeight: 500, letterSpacing: "-0.023em",
-                transition: "opacity 0.15s",
-              }}
-            >
-              <div style={{ width: 26, height: 26, borderRadius: "50%", background: "rgba(255,255,255,0.25)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 600, flexShrink: 0 }}>
-                {initial}
-              </div>
-              <span className="hidden sm:inline" style={{ maxWidth: 80, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{identity.label}</span>
-            </button>
-
-            {menuOpen && (
-              <div style={{
-                position: "absolute", top: "100%", right: 0, marginTop: 8,
-                background: "#fff", borderRadius: 12, padding: "6px 0",
-                boxShadow: "rgba(0,0,0,0.06) 0px 1px 3px 0px, rgba(0,0,0,0.06) 0px 8px 16px 0px",
-                border: "1px solid #e8e8e8", minWidth: 160, zIndex: 50,
-              }}>
-                <div style={{ padding: "8px 16px", borderBottom: "1px solid #e8e8e8" }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 600, color: "#8a8a96", letterSpacing: "0.06em", textTransform: "uppercase" }}>
-                    Signed In As
-                  </div>
-                  <div style={{ fontSize: 12.5, fontWeight: 600, color: "#181925", marginTop: 3, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {identity.email || identity.label || "Account"}
-                  </div>
-                </div>
-                <Link href="/plan" onClick={() => setMenuOpen(false)} style={{ display: "block", padding: "9px 16px", fontSize: 13, color: "#3c3c49" }}>
-                  Plan
-                </Link>
-                <Link href="/settings" onClick={() => setMenuOpen(false)} style={{ display: "block", padding: "9px 16px", fontSize: 13, color: "#3c3c49" }}>
-                  Settings
-                </Link>
-                <button
-                  onClick={signOut}
-                  style={{
-                    display: "block", width: "100%", textAlign: "left", padding: "9px 16px",
-                    fontSize: 13, color: "#c2410c", background: "none", border: "none", cursor: "pointer",
-                  }}
-                >
-                  Sign Out
-                </button>
-              </div>
-            )}
-          </div>
-        </nav>
-      </header>
-
-      <main className="purch-main pt-16 px-4 pb-6 sm:px-8 sm:pt-16 sm:py-8">{children}</main>
+      <main className="purch-main px-4 pb-6 pt-4 sm:px-8 sm:pb-8 sm:pt-6">{children}</main>
       <OfflineSync />
       <MobileDock active={active} />
     </div>

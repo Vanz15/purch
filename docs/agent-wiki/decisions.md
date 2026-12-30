@@ -409,3 +409,9 @@
 - Home Logging Activity passes end=todayStr so today's zero-transaction cell is visible even before first log of the day.
 - User-visible page label Log renamed to Logs in dock, page heading, offline/chat copy.
 - Tests: 178 passed, 32 skipped; frontend build passes. Backend v038, SW purch-v16.
+
+## 2026-12-30 — 051 Remove desktop top nav pill; skip launch splash on landing page (SW v17)
+
+- Removed the dark top nav pill from PageShell (logo, Wallets, Chat, Logs, profile). App uses the single bottom dock everywhere, including desktop. Main content top padding reduced since fixed nav is gone.
+- LaunchScreen now checks the initial pathname and stays hidden on "/" landing page only. Installed app start_url is /home, so app launch splash still plays there; navigating from landing does not replay it.
+- Frontend build passes. Backend unchanged (v038), SW purch-v17.

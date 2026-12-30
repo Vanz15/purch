@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { LightWriting } from "@/components/hairline/light-writing";
 import { preloadApp } from "@/lib/preload";
 
@@ -15,6 +15,8 @@ export const LAUNCH_COLORS = ["#5b4bc4", "#7c6edc", "#a78bfa"];
  */
 export function LaunchScreen() {
   const router = useRouter();
+  const pathname = usePathname();
+  const initialPath = useRef(pathname);
   const [phase, setPhase] = useState<"hidden" | "writing" | "leaving">("hidden");
   const timers = useRef<number[]>([]);
   const started = useRef(false);
@@ -32,6 +34,9 @@ export function LaunchScreen() {
   }, [later]);
 
   useEffect(() => {
+    // Landing page loads straight into the hero, no splash. Check the initial
+    // URL only so client-side navigation from "/" never replays the intro.
+    if (initialPath.current === "/") return;
     if (started.current) return;
     started.current = true;
     setPhase("writing");
