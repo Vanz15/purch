@@ -430,3 +430,9 @@
 - Home: Logging Activity card footer with No-Spend Day Check-in. Today button disabled before 8 PM; 1-day grace button for yesterday after 8 PM. Streak counts checkins + no_spend_days and shows grace pending when yesterday is the only gap. Logging Activity heatmap still counts transactions only; end date still today. /home#logging-activity scrolls to card.
 - Reminders: last chronological reminder per user checks transaction/checkin for that date; if day already counted it is skipped. Otherwise sends "Last Reminder: Log Today or Confirm No-Spend Day" -> /home#logging-activity (or notes 8 PM opening if last reminder is before 20:00). Earlier reminders stay normal Log reminders. SW notification click now uses exact URL: only /log?add=1 opens Add sheet; /home#logging-activity opens Home card.
 - Review: backend 184 passed, 32 skipped; frontend build passes. Backend v039, SW purch-v19.
+
+## 2026-12-30 — 054 Landing: install cards stacked Android then iPhone/iPad; tighter feature copy (SW v20)
+
+- Install section cards now always stack vertically: Android first, iPhone/iPad below; step grids capped in width on desktop.
+- Rewrote the six "What Purch does today" feature descriptions: removed em dashes, clipped tails, forced triads, and sales phrasing; kept concrete features.
+- Frontend build passes; backend unchanged v039; SW purch-v20.

@@ -32,7 +32,7 @@ const FEATURES = [
     accent: "#5b4bc4",
     wash: "#efeaff",
     title: "Chat-first logging",
-    desc: "Type “milk tea 85 gcash” and it’s logged. Expenses, income, lending, borrowing, and transfers — in plain language, no forms to fight.",
+    desc: "Type \"milk tea 85 gcash\" and Purch records it. It handles expenses, income, lending, borrowing, and transfers from a chat message.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -43,7 +43,7 @@ const FEATURES = [
     accent: "#0f766e",
     wash: "#e4f4f1",
     title: "Wallets & transfers",
-    desc: "Cash, bank, e-wallet, savings, and debts side by side. See balances at a glance, pick a card color, and move money between accounts without leaving chat.",
+    desc: "Track cash, bank accounts, e-wallets, savings, and debts in one place. Each account has its own balance and color, and you can move money between accounts from chat.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="2.5" y="5" width="19" height="14" rx="3" stroke="currentColor" strokeWidth="1.6" />
@@ -56,7 +56,7 @@ const FEATURES = [
     accent: "#b45309",
     wash: "#fff1dc",
     title: "Budgets that warn early",
-    desc: "Set a monthly limit for each category. Purch tracks what’s spent and warns you at 80% — in chat and on Home — while there’s still time to adjust.",
+    desc: "Set a monthly limit for each category. Purch tracks spending against it and sends a warning at 80%, in chat and on Home.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
@@ -68,7 +68,7 @@ const FEATURES = [
     accent: "#6d28d9",
     wash: "#f0e9ff",
     title: "A Personal Assistant that’s honest",
-    desc: "Ask “should I buy this?” Get the real trade-offs, your options, and a clear suggestion based on your actual money — not flattery. It remembers your context, learns from chat history, and checks the web when a question needs current info.",
+    desc: "Ask \"should I buy this?\" Purch compares the purchase with your balances, budgets, bills, and goals, then gives you options and a recommendation. It uses your chat history for context and checks the web when the answer depends on current prices or rates.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7L12 3Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
@@ -80,7 +80,7 @@ const FEATURES = [
     accent: "#be185d",
     wash: "#fde8f1",
     title: "Rules and streaks that stick",
-    desc: "Accept the money rules in your plan — emergency fund first, no new consumer debt, risk caps. The Assistant flags choices that break them. Daily check-ins keep the habit alive.",
+    desc: "Choose money rules in your plan, like building your emergency fund first, avoiding new consumer debt, and capping risky investments. The Assistant flags choices that conflict with those rules. Daily check-ins keep a streak.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M12 22c4.2 0 7-2.8 7-6.8 0-2.8-1.6-5.2-4.2-7.2-.2 1.7-1 2.9-2.2 3.6.3-3.4-1-6.3-4.1-8.6.2 2.9-.9 5.2-2.6 7.4C4.7 12 5 13.5 5 15.2 5 19.2 7.8 22 12 22Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
@@ -91,7 +91,7 @@ const FEATURES = [
     accent: "#1d4ed8",
     wash: "#e8efff",
     title: "Phone, laptop, same money",
-    desc: "Sign in on any device. Your wallets, logs, category limits, and chat history stay tied to your account — so the picture is the same wherever you open Purch.",
+    desc: "Sign in on your phone or laptop. Your wallets, logs, category limits, and chat history sync through your account, so Purch shows the same data on both.",
     icon: (
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <rect x="2.5" y="4.5" width="13" height="10" rx="2" stroke="currentColor" strokeWidth="1.6" />
@@ -546,7 +546,7 @@ export default function LandingPage() {
             </p>
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 18, alignItems: "stretch" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr", gap: 18 }}>
             <article style={{ border: "1px solid #e5efe7", borderRadius: 24, padding: "20px 18px 22px", background: "linear-gradient(180deg, #fff 0%, #f8fcf9 100%)", boxShadow: "0 10px 30px rgba(24,25,37,0.045)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 18 }}>
                 <div style={{ width: 38, height: 38, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: "#e9f7ee", color: "#1f9d55", flex: "0 0 auto" }}>
@@ -558,7 +558,7 @@ export default function LandingPage() {
                 </div>
                 <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", padding: "5px 9px", borderRadius: 999, background: "#f1f0f5", color: "#6b6a78", whiteSpace: "nowrap" }}>3 steps</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, alignItems: "start" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, alignItems: "start", maxWidth: 680, margin: "0 auto" }}>
                 {[
                   { src: "/install-steps/android-step1.webp", alt: "Android Chrome: tap the three-dot menu on the Purch landing page", n: "1", text: <>Open site in Chrome. Tap <b>⋮</b> top-right.</> },
                   { src: "/install-steps/android-step2.webp", alt: "Android Chrome menu: tap Install app", n: "2", text: <>Tap <b>Install app</b>.</> },
@@ -589,7 +589,7 @@ export default function LandingPage() {
                 </div>
                 <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", padding: "5px 9px", borderRadius: 999, background: "#f1f0f5", color: "#6b6a78", whiteSpace: "nowrap" }}>4 steps</span>
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, alignItems: "start" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, alignItems: "start", maxWidth: 800, margin: "0 auto" }}>
                 {[
                   { src: "/install-steps/ios-step1.webp", alt: "iPhone Safari: tap the three-dot Page Menu on the Purch landing page", n: "1", text: <>Open site in Safari. Tap <b>•••</b> bottom-right.</> },
                   { src: "/install-steps/ios-step2.webp", alt: "iPhone Safari share sheet: tap Share", n: "2", text: <>Tap <b>Share</b>.</> },
