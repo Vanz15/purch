@@ -415,3 +415,10 @@
 - Removed the dark top nav pill from PageShell (logo, Wallets, Chat, Logs, profile). App uses the single bottom dock everywhere, including desktop. Main content top padding reduced since fixed nav is gone.
 - LaunchScreen now checks the initial pathname and stays hidden on "/" landing page only. Installed app start_url is /home, so app launch splash still plays there; navigating from landing does not replay it.
 - Frontend build passes. Backend unchanged (v038), SW purch-v17.
+
+## 2026-12-30 — 052 Landing install section with actual OS screenshots + Purch icon; remove /install page (SW v18)
+
+- Landing page adds "Add Purch to your Home Screen" section between How it works and CTA: Android Chrome 3 steps, iPhone/iPad Safari 4 steps, real OS screenshots in public/install-steps with Purch page and icon-192 mascot composited in.
+- Removed "Actual Android Chrome screenshots with Purch branding." and "Actual iOS Safari screenshots with Purch branding." notes; removed Full install guide link.
+- Removed /install route + components/InstallHelp.tsx; removed Install App row from Settings and /install from preload routes.
+- Frontend build passes; backend unchanged v038; SW purch-v18.

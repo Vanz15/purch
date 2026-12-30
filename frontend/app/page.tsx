@@ -522,6 +522,103 @@ export default function LandingPage() {
         </div>
       </section>
 
+      {/* ── Install on phone ── */}
+      <section className="purch-reveal" style={{ padding: "72px 20px 80px", background: V.paper }} id="install">
+        <div style={{ maxWidth: 1080, margin: "0 auto" }}>
+          <div style={{ textAlign: "center", marginBottom: 30 }}>
+            <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.13em", textTransform: "uppercase", color: V.lavender, marginBottom: 12 }}>
+              Install free · no App Store
+            </div>
+            <h2
+              style={{
+                fontSize: "clamp(1.65rem,4vw,40px)",
+                lineHeight: 1.12,
+                letterSpacing: "-0.04em",
+                fontWeight: 600,
+                color: V.carbon,
+                margin: 0,
+              }}
+            >
+              Add Purch to your Home Screen
+            </h2>
+            <p style={{ fontSize: 15, lineHeight: 1.6, color: V.graphite, maxWidth: 560, margin: "12px auto 0" }}>
+              Full-screen, fast, and free. Pick your phone and follow the steps.
+            </p>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 18, alignItems: "stretch" }}>
+            <article style={{ border: "1px solid #e5efe7", borderRadius: 24, padding: "20px 18px 22px", background: "linear-gradient(180deg, #fff 0%, #f8fcf9 100%)", boxShadow: "0 10px 30px rgba(24,25,37,0.045)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 18 }}>
+                <div style={{ width: 38, height: 38, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: "#e9f7ee", color: "#1f9d55", flex: "0 0 auto" }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="3.5" width="12" height="17" rx="2.6" stroke="currentColor" strokeWidth="1.7" /><path d="M10 17.5h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, letterSpacing: "-0.02em", color: V.carbon }}>Android</h3>
+                  <p style={{ margin: "1px 0 0", fontSize: 12, color: V.graphite }}>Chrome browser</p>
+                </div>
+                <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", padding: "5px 9px", borderRadius: 999, background: "#f1f0f5", color: "#6b6a78", whiteSpace: "nowrap" }}>3 steps</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10, alignItems: "start" }}>
+                {[
+                  { src: "/install-steps/android-step1.webp", alt: "Android Chrome: tap the three-dot menu on the Purch landing page", n: "1", text: <>Open site in Chrome. Tap <b>⋮</b> top-right.</> },
+                  { src: "/install-steps/android-step2.webp", alt: "Android Chrome menu: tap Install app", n: "2", text: <>Tap <b>Install app</b>.</> },
+                  { src: "/install-steps/android-step3.webp", alt: "Android install app dialog: tap Install", n: "3", text: <>Tap <b>Install</b>. Open Purch from Home Screen.</> },
+                ].map((s) => (
+                  <div key={s.n} style={{ minWidth: 0 }}>
+                    <div style={{ borderRadius: 16, overflow: "hidden", border: "3px solid #1b1b22", background: "#fff", boxShadow: "0 8px 18px rgba(24,25,37,0.14)" }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={s.src} alt={s.alt} loading="lazy" decoding="async" style={{ display: "block", width: "100%", height: "auto" }} />
+                    </div>
+                    <p style={{ margin: "9px 0 0", fontSize: 11, lineHeight: 1.4, color: V.graphite }}>
+                      <span style={{ display: "inline-flex", width: 17, height: 17, alignItems: "center", justifyContent: "center", borderRadius: 999, background: V.carbon, color: "#fff", fontSize: 9, fontWeight: 700, marginRight: 3, verticalAlign: 1 }}>{s.n}</span>
+                      {s.text}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </article>
+
+            <article style={{ border: "1px solid #ece7fb", borderRadius: 24, padding: "20px 18px 22px", background: "linear-gradient(180deg, #fff 0%, #fbfaff 100%)", boxShadow: "0 10px 30px rgba(24,25,37,0.045)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 18 }}>
+                <div style={{ width: 38, height: 38, borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "center", background: "#efeaff", color: "#5b4bc4", flex: "0 0 auto" }}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="3" stroke="currentColor" strokeWidth="1.7" /><path d="M10 18h4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" /></svg>
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16, letterSpacing: "-0.02em", color: V.carbon }}>iPhone &amp; iPad</h3>
+                  <p style={{ margin: "1px 0 0", fontSize: 12, color: V.graphite }}>Safari browser</p>
+                </div>
+                <span style={{ marginLeft: "auto", fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", padding: "5px 9px", borderRadius: 999, background: "#f1f0f5", color: "#6b6a78", whiteSpace: "nowrap" }}>4 steps</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, alignItems: "start" }}>
+                {[
+                  { src: "/install-steps/ios-step1.webp", alt: "iPhone Safari: tap the three-dot Page Menu on the Purch landing page", n: "1", text: <>Open site in Safari. Tap <b>•••</b> bottom-right.</> },
+                  { src: "/install-steps/ios-step2.webp", alt: "iPhone Safari share sheet: tap Share", n: "2", text: <>Tap <b>Share</b>.</> },
+                  { src: "/install-steps/ios-step3.webp", alt: "iPhone share options: tap Add to Home Screen", n: "3", text: <>Scroll, tap <b>Add to Home Screen</b>.</> },
+                  { src: "/install-steps/ios-step4.webp", alt: "iPhone Add to Home Screen dialog: keep Open as Web App on and tap Add", n: "4", text: <>Keep <b>Open as Web App</b> on. Tap <b>Add</b>.</> },
+                ].map((s) => (
+                  <div key={s.n} style={{ minWidth: 0 }}>
+                    <div style={{ borderRadius: 16, overflow: "hidden", background: "#fff", boxShadow: "0 8px 18px rgba(24,25,37,0.10)" }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={s.src} alt={s.alt} loading="lazy" decoding="async" style={{ display: "block", width: "100%", height: "auto" }} />
+                    </div>
+                    <p style={{ margin: "9px 0 0", fontSize: 11, lineHeight: 1.4, color: V.graphite }}>
+                      <span style={{ display: "inline-flex", width: 17, height: 17, alignItems: "center", justifyContent: "center", borderRadius: 999, background: V.carbon, color: "#fff", fontSize: 9, fontWeight: 700, marginRight: 3, verticalAlign: 1 }}>{s.n}</span>
+                      {s.text}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </article>
+          </div>
+
+          <div style={{ marginTop: 16, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", border: "1px solid #eceaf3", borderRadius: 16, background: V.linen, padding: "12px 16px" }}>
+            <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: V.graphite }}>
+              <b style={{ color: V.carbon, fontWeight: 650 }}>iPhone/iPad:</b> use Safari. Push alerts need iOS 16.4+ and Home Screen install. <b style={{ color: V.carbon, fontWeight: 650 }}>Open Purch from the Home Screen</b>, then sign in once.
+            </p>
+          </div>
+        </div>
+      </section>
+
       {/* ── CTA banner ── */}
       <section style={{ padding: "72px 24px 84px", background: V.paper }} className="purch-reveal">
         <div

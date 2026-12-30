@@ -151,16 +151,6 @@ export default function SettingsPage() {
         </section>
 
         <section className="mt-7">
-          <h2 className="m-0 mb-3 text-[15px] font-semibold">Install App</h2>
-          <div className="m-card px-2">
-            <Link href="/install" className="m-row" style={{ textDecoration: "none", color: "inherit" }}>
-              <span className="flex-1 text-[13px] font-medium">Install on Your Phone</span>
-              <span className="text-[12px] text-[color:var(--purch-taupe)]">Open →</span>
-            </Link>
-          </div>
-        </section>
-
-        <section className="mt-7">
           <h2 className="m-0 mb-3 text-[15px] font-semibold">Account</h2>
           <div className="m-card px-2">
             <div className="m-row">
