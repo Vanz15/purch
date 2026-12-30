@@ -627,6 +627,25 @@ export const api = {
       readCache.set("profile", { at: Date.now(), data: cachedProfile });
       return res;
     },
+    markNoSpend: async (date: string) => {
+      const res = await retryFetch<{ ok: boolean; date: string; checkins: string[]; no_spend_days: string[] }>(
+        "/api/profile/no-spend",
+        { method: "POST", body: JSON.stringify({ date }) }
+      );
+      const cached = readCache.get("profile")?.data as ProfileResponse | undefined;
+      if (cached?.profile) {
+        readCache.set("profile", {
+          at: Date.now(),
+          data: {
+            ...cached,
+            profile: { ...cached.profile, checkins: res.checkins, no_spend_days: res.no_spend_days },
+          },
+        });
+      } else {
+        invalidateRead("profile");
+      }
+      return res;
+    },
   },
   tone: {
     get: () => retryFetch<ToneResponse>("/api/tone"),

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type UIEvent as ReactUIEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, Flame, TriangleAlert } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Flame, TriangleAlert } from "lucide-react";
 import { api, AnalyticsResponse, WalletRow, friendlyApiError, peekCache } from "@/lib/api";
 import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
@@ -21,18 +21,33 @@ function localISODate(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function currentStreak(dates: string[]): number {
+function currentStreak(dates: string[], today = localISODate(new Date())): { count: number; gracePending: boolean } {
   const set = new Set(dates);
-  const now = new Date();
-  const cursor = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  // Today not logged yet doesn't break the streak until the day ends.
-  if (!set.has(localISODate(cursor))) cursor.setDate(cursor.getDate() - 1);
+  const cursor = new Date(`${today}T00:00:00`);
+  const yesterdayDate = new Date(cursor);
+  yesterdayDate.setDate(cursor.getDate() - 1);
+  const yesterday = localISODate(yesterdayDate);
+  // Today is still open; yesterday can be covered by the 1-day grace.
+  if (!set.has(today)) cursor.setDate(cursor.getDate() - 1);
   let run = 0;
-  while (set.has(localISODate(cursor))) {
-    run += 1;
-    cursor.setDate(cursor.getDate() - 1);
+  let graceUsed = false;
+  let gracePending = false;
+  while (true) {
+    const d = localISODate(cursor);
+    if (set.has(d)) {
+      run += 1;
+      cursor.setDate(cursor.getDate() - 1);
+      continue;
+    }
+    if (d === yesterday && !graceUsed) {
+      graceUsed = true;
+      gracePending = true;
+      cursor.setDate(cursor.getDate() - 1);
+      continue;
+    }
+    break;
   }
-  return run;
+  return { count: run, gracePending: gracePending && run > 0 };
 }
 
 function bestStreak(dates: string[]): number {
@@ -76,9 +91,17 @@ export default function HomePage() {
   const [openCat, setOpenCat] = useState<string | null>(null);
   const [parts, setParts] = useState<Record<string, SpendCategory[]>>({});
   const [slide, setSlide] = useState(0);
+  const [now, setNow] = useState(() => new Date());
+  const [noSpendBusy, setNoSpendBusy] = useState<"today" | "yesterday" | null>(null);
+  const [noSpendError, setNoSpendError] = useState("");
   const slidesRef = useRef<HTMLDivElement>(null);
   const scrollTargetRef = useRef<number | null>(null);
   const SLIDE_COUNT = 2;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const load = useCallback(async (silent = false) => {
     if (!silent) {
@@ -208,22 +231,49 @@ export default function HomePage() {
       .sort((a, b) => b.pct - a.pct);
   }, [profile, analytics]);
 
-  const todayStr = localISODate(new Date());
+  const todayStr = localISODate(now);
+  const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  const yesterdayStr = localISODate(yesterdayDate);
   const checkins = profile?.checkins || [];
-  const streak = useMemo(() => currentStreak(checkins), [checkins]);
+  const noSpendDays = profile?.no_spend_days || [];
+  const activityDays = useMemo(
+    () => Array.from(new Set([...(profile?.checkins || []), ...(profile?.no_spend_days || [])])),
+    [profile]
+  );
+  const streakInfo = useMemo(() => currentStreak(activityDays, todayStr), [activityDays, todayStr]);
+  const streak = streakInfo.count;
   const streakHistory = useMemo<StreakDay[]>(() => {
     const out: StreakDay[] = [];
-    if (checkins.length === 0) return out; // no history before the first check-in
-    const first = [...checkins].sort()[0];
-    const now = new Date();
+    if (activityDays.length === 0) return out; // no history before the first check-in
+    const first = [...activityDays].sort()[0];
     for (let i = 29; i >= 1; i--) {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
       const iso = localISODate(d);
       if (iso < first) continue;
-      out.push(checkins.includes(iso) ? "done" : "missed");
+      out.push(activityDays.includes(iso) ? "done" : "missed");
     }
     return out;
-  }, [checkins]);
+  }, [activityDays, now]);
+
+  const hasTxToday = useMemo(
+    () =>
+      (txs || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === todayStr) ||
+      (analytics?.recent || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === todayStr),
+    [txs, analytics, todayStr]
+  );
+  const hasTxYesterday = useMemo(
+    () =>
+      (txs || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === yesterdayStr) ||
+      (analytics?.recent || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === yesterdayStr),
+    [txs, analytics, yesterdayStr]
+  );
+  const todayNoSpend = noSpendDays.includes(todayStr) && !hasTxToday;
+  const todayChecked = checkins.includes(todayStr);
+  const yesterdayChecked = checkins.includes(yesterdayStr) || noSpendDays.includes(yesterdayStr);
+  const noSpendOpen = now.getHours() >= 20;
+  const canConfirmToday = noSpendOpen && !todayChecked && !todayNoSpend && !hasTxToday;
+  const showGrace = !yesterdayChecked && !hasTxYesterday;
+  const canConfirmYesterday = noSpendOpen && showGrace;
 
   async function completeToday() {
     if (!profile || profile.checkins.includes(todayStr)) return;
@@ -232,14 +282,45 @@ export default function HomePage() {
     setProfile(next);
   }
 
+  async function confirmNoSpend(target: "today" | "yesterday") {
+    if (!profile || noSpendBusy) return;
+    setNoSpendBusy(target);
+    setNoSpendError("");
+    try {
+      const res = await api.profile.markNoSpend(target === "today" ? todayStr : yesterdayStr);
+      setProfile((cur) =>
+        cur ? normalizeProfile({ ...cur, checkins: res.checkins, no_spend_days: res.no_spend_days }) : cur
+      );
+      setNow(new Date());
+    } catch (e: any) {
+      setNoSpendError(friendlyApiError(e, "Could not confirm No-Spend Day."));
+    } finally {
+      setNoSpendBusy(null);
+    }
+  }
+
   // First logged expense of the day automatically keeps the streak alive.
   useEffect(() => {
     if (!profile || !analytics) return;
     if (profile.checkins.includes(todayStr)) return;
-    const hasTxToday = (analytics.recent || []).some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === todayStr);
-    if (hasTxToday) completeToday().catch(() => {});
+    const hasRecentToday = (analytics.recent || []).some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === todayStr);
+    if (hasRecentToday) completeToday().catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, analytics, todayStr]);
+
+  // Notification click opens /home#logging-activity: scroll to the card once loaded.
+  useEffect(() => {
+    if (loading || !profile) return;
+    const scroll = () => {
+      if (typeof window === "undefined" || window.location.hash !== "#logging-activity") return;
+      window.setTimeout(() => {
+        document.getElementById("logging-activity")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 200);
+    };
+    scroll();
+    window.addEventListener("hashchange", scroll);
+    return () => window.removeEventListener("hashchange", scroll);
+  }, [loading, profile]);
 
   // Hero card 1: net worth from active wallets (same formula as Accounts).
   const worth = useMemo(() => {
@@ -358,7 +439,7 @@ export default function HomePage() {
         </div>
 
         {/* Logging activity: daily transaction count heatmap */}
-        <section className="mt-6">
+        <section id="logging-activity" className="mt-6 scroll-mt-24">
           <ActivityHeatmap
             data={heatmapDays}
             end={todayStr}
@@ -378,6 +459,64 @@ export default function HomePage() {
               </div>
             }
           />
+
+          <div className="mt-3 rounded-2xl border border-[#e8e8ee] bg-white px-4 py-4 shadow-[0_2px_10px_rgba(24,25,37,0.03)]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-[#181925]">No-Spend Day Check-in</div>
+                <p className="m-0 mt-1 text-[12px] leading-relaxed text-[#63636f]">
+                  {todayNoSpend
+                    ? "No-Spend Day confirmed for today. Your streak is counted."
+                    : todayChecked || hasTxToday
+                      ? "Today is already counted toward your streak."
+                      : noSpendOpen
+                        ? "No spending today? Confirm a No-Spend Day to keep your streak."
+                        : "No-Spend Day check-in opens at 8:00 PM."}
+                </p>
+              </div>
+            </div>
+
+            {todayNoSpend ? (
+              <div className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[#f0fbf3] px-3 text-[12px] font-semibold text-[#166534]">
+                <Check size={14} aria-hidden="true" /> No-Spend Day Confirmed
+              </div>
+            ) : !(todayChecked || hasTxToday) ? (
+              <button
+                type="button"
+                onClick={() => { void confirmNoSpend("today"); }}
+                disabled={!canConfirmToday || noSpendBusy !== null}
+                className="mt-3 inline-flex min-h-[40px] items-center justify-center rounded-full bg-[#181925] px-4 text-[12.5px] font-semibold text-white transition disabled:cursor-not-allowed disabled:bg-[#ececf1] disabled:text-[#8a8a96]"
+              >
+                {noSpendBusy === "today" ? "Confirming…" : "Confirm No-Spend Day"}
+              </button>
+            ) : null}
+
+            {streakInfo.gracePending && (
+              <p className="m-0 mt-3 text-[12px] leading-relaxed text-[#92400e]">
+                One-day grace pending for yesterday. Confirm it before midnight to keep your streak.
+              </p>
+            )}
+
+            {showGrace && (
+              <div className="mt-3 border-t border-[#f0f0f3] pt-3">
+                <p className="m-0 text-[12px] leading-relaxed text-[#63636f]">
+                  {noSpendOpen
+                    ? "Missed yesterday? You can still confirm a No-Spend Day for yesterday until midnight."
+                    : "Yesterday's grace check-in opens at 8:00 PM."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { void confirmNoSpend("yesterday"); }}
+                  disabled={!canConfirmYesterday || noSpendBusy !== null}
+                  className="mt-2 inline-flex min-h-[40px] items-center justify-center rounded-full border border-[#e4e4ea] bg-white px-4 text-[12.5px] font-semibold text-[#181925] transition disabled:cursor-not-allowed disabled:border-[#f0f0f3] disabled:text-[#a0a0aa]"
+                >
+                  {noSpendBusy === "yesterday" ? "Confirming…" : "Confirm Yesterday as No-Spend Day"}
+                </button>
+              </div>
+            )}
+
+            {noSpendError && <p className="m-0 mt-2 text-[12px] leading-relaxed text-[#b91c1c]">{noSpendError}</p>}
+          </div>
         </section>
 
         {/* Category limits close to (or past) their monthly cap */}

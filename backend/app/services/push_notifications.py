@@ -472,6 +472,8 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
         return {"ok": True, "users": 0, "due": 0, "sent": 0, "skipped": 0}
 
     due_jobs: list[tuple[str, str, str]] = []
+    profile_by_uid: dict[str, dict] = {}
+    last_time_by_uid: dict[str, str] = {}
     for row in rows:
         uid = str(row[0] or "")
         data = row[1]
@@ -485,9 +487,18 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
         times = data.get("reminder_times")
         if not isinstance(times, list) or not times:
             continue
+        normalized = sorted({t for raw in times if (t := _normalize_time(raw))})
+        if not normalized:
+            continue
+        profile_by_uid[uid] = data
+        last_time_by_uid[uid] = normalized[-1]
         tz_name = str(data.get("timezone") or "Asia/Manila")
         for remind_date, remind_time in due_reminder_times(times, tz_name, now_utc, window_minutes):
             due_jobs.append((uid, remind_date, remind_time))
+
+    from datetime import date as _date
+
+    from app.services.no_spend import has_transaction_on_date, local_now
 
     sent = skipped = 0
     notified_users: set[tuple[str, str, str]] = set()
@@ -498,6 +509,22 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
         if not list_subscriptions(uid):
             skipped += 1
             continue
+        data = profile_by_uid.get(uid) or {}
+        tz_name = str(data.get("timezone") or "Asia/Manila")
+        is_last = remind_time == last_time_by_uid.get(uid)
+        if is_last:
+            completed = remind_date in {
+                str(x)
+                for x in (data.get("checkins") or []) + (data.get("no_spend_days") or [])
+            }
+            if not completed:
+                try:
+                    completed = has_transaction_on_date(eng, uid, _date.fromisoformat(remind_date), tz_name)
+                except Exception as exc:
+                    logger.warning(f"last reminder activity check failed: {exc}")
+            if completed:
+                skipped += 1
+                continue
         try:
             with eng.begin() as conn:
                 claimed = conn.execute(
@@ -512,13 +539,25 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
             continue
         if claimed is None:
             continue
-        res = notify_user(
-            uid,
-            "Log Reminder: Time to Log Your Transactions",
-            "Quick check-in: add today's spending so your budget stays accurate.",
-            url="/log?add=1",
-            tag=f"log-reminder-{remind_date}-{remind_time}",
-        )
+        if is_last:
+            local_today = local_now(tz_name, now_utc).date().isoformat()
+            day_word = "today" if remind_date == local_today else "yesterday"
+            if remind_time < "20:00":
+                body = (
+                    "No-Spend Day check-in opens at 8:00 PM. "
+                    f"Log {day_word}'s spending or confirm a No-Spend Day then to keep your streak."
+                )
+            else:
+                body = f"No spending {day_word}? Confirm a No-Spend Day to keep your streak."
+            title = "Last Reminder: Log Today or Confirm No-Spend Day"
+            url = "/home#logging-activity"
+            tag = f"no-spend-reminder-{remind_date}-{remind_time}"
+        else:
+            title = "Log Reminder: Time to Log Your Transactions"
+            body = "Quick check-in: add today's spending so your budget stays accurate."
+            url = "/log?add=1"
+            tag = f"log-reminder-{remind_date}-{remind_time}"
+        res = notify_user(uid, title, body, url=url, tag=tag)
         sent += int(res.get("sent") or 0)
     result = {
         "ok": True,

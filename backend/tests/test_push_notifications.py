@@ -155,7 +155,9 @@ def test_run_due_reminders_sends_once_and_skips_silent_users(monkeypatch):
         def execute(self, stmt, params=None):
             sql = str(stmt)
             if self.kind == "connect":
-                return _Res(profiles)
+                if "FROM user_profiles" in sql:
+                    return _Res(profiles)
+                return _Res(None)
             key = (params["uid"], params["d"], params["t"])
             if key in inserted:
                 return _Res(None)
@@ -185,6 +187,93 @@ def test_run_due_reminders_sends_once_and_skips_silent_users(monkeypatch):
     notified.clear()
     again = push_notifications.run_due_reminders(now_utc=now, window_minutes=20)
     assert again["sent"] == 0 and notified == []  # deduped
+
+
+def test_last_reminder_skips_when_day_done_and_other_users_get_no_spend_prompt(monkeypatch):
+    from datetime import datetime, timezone
+
+    profiles = [
+        ("alice", {"reminder_times": ["08:00", "20:00"], "timezone": "Asia/Manila", "checkins": []}),
+        ("bob", {"reminder_times": ["20:00"], "timezone": "Asia/Manila", "checkins": ["2026-12-30"]}),
+        ("carol", {"reminder_times": ["20:00"], "timezone": "Asia/Manila", "checkins": []}),
+        ("dave", {"reminder_times": ["19:50"], "timezone": "Asia/Manila", "checkins": []}),
+        ("erin", {"reminder_times": ["20:00", "21:00"], "timezone": "Asia/Manila", "checkins": []}),
+    ]
+    tx_uids = {"carol"}
+    inserted: set[tuple[str, str, str]] = set()
+    notified: list[tuple] = []
+
+    class _Res:
+        def __init__(self, row):
+            self.row = row
+
+        def all(self):
+            return self.row if isinstance(self.row, list) else ([] if self.row is None else [self.row])
+
+        def first(self):
+            return self.row if not isinstance(self.row, list) else (self.row[0] if self.row else None)
+
+    class _Conn:
+        def __init__(self, kind):
+            self.kind = kind
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, stmt, params=None):
+            sql = str(stmt)
+            if self.kind == "connect":
+                if "FROM user_profiles" in sql:
+                    return _Res(profiles)
+                if "FROM transactions" in sql:
+                    return _Res((1,) if params["uid"] in tx_uids else None)
+                return _Res(None)
+            key = (params["uid"], params["d"], params["t"])
+            if key in inserted:
+                return _Res(None)
+            inserted.add(key)
+            return _Res((params["t"],))
+
+    class _Engine:
+        def connect(self):
+            return _Conn("connect")
+
+        def begin(self):
+            return _Conn("begin")
+
+    monkeypatch.setattr(push_notifications, "_engine", lambda: _Engine())
+    monkeypatch.setattr(push_notifications, "ensure_schema", lambda: True)
+    monkeypatch.setattr(push_notifications, "list_subscriptions", lambda uid: [{"endpoint": f"https://push.example/{uid}"}])
+    monkeypatch.setattr(
+        push_notifications,
+        "notify_user",
+        lambda uid, title, body, url="/home", tag="purch": notified.append((uid, title, body, url, tag)) or {"sent": 1},
+    )
+
+    now = datetime(2026, 12, 30, 12, 5, tzinfo=timezone.utc)  # 20:05 Manila
+    out = push_notifications.run_due_reminders(now_utc=now, window_minutes=20)
+    assert out["due"] == 5
+    assert out["sent"] == 3
+    assert out["skipped"] == 2
+    by_uid = {n[0]: n for n in notified}
+    assert set(by_uid) == {"alice", "dave", "erin"}
+
+    # Last reminder, nothing logged today -> No-Spend Day prompt opens Home card.
+    assert by_uid["alice"][1] == "Last Reminder: Log Today or Confirm No-Spend Day"
+    assert "Confirm a No-Spend Day" in by_uid["alice"][2]
+    assert by_uid["alice"][3] == "/home#logging-activity"
+    assert by_uid["alice"][4].startswith("no-spend-reminder-")
+
+    # Last reminder scheduled before 8 PM says check-in opens at 8 PM.
+    assert "opens at 8:00 PM" in by_uid["dave"][2]
+    assert by_uid["dave"][3] == "/home#logging-activity"
+
+    # Earlier reminder stays the normal Log reminder.
+    assert by_uid["erin"][1] == "Log Reminder: Time to Log Your Transactions"
+    assert by_uid["erin"][3] == "/log?add=1"
 
 
 def test_reminder_cron_endpoint_secret(monkeypatch):

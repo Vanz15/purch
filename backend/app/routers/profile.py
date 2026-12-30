@@ -51,6 +51,7 @@ DEFAULT_PROFILE: dict = {
     "investments": [],
     "risk_cap_pct": 0.0,
     "checkins": [],
+    "no_spend_days": [],
     "rules_accepted": False,
     "categories": [],
     "commitments": [],
@@ -194,6 +195,16 @@ def clean_profile(payload: object) -> dict:
         except ValueError:
             raise ValueError("checkins must contain YYYY-MM-DD dates")
     out["checkins"] = sorted(checkins)
+    raw_no_spend = payload.get("no_spend_days") or []
+    if not isinstance(raw_no_spend, list) or len(raw_no_spend) > 400:
+        raise ValueError("no_spend_days must be a list of at most 400 dates")
+    no_spend_days: set[str] = set()
+    for value in raw_no_spend:
+        try:
+            no_spend_days.add(date.fromisoformat(str(value)).isoformat())
+        except ValueError:
+            raise ValueError("no_spend_days must contain YYYY-MM-DD dates")
+    out["no_spend_days"] = sorted(no_spend_days)
     out["rules_accepted"] = bool(payload.get("rules_accepted", False))
 
     # Optional daily log reminders (24-hour HH:MM, multiple times allowed).
@@ -338,6 +349,27 @@ async def get_profile(user_id: str = Depends(get_current_user_id)):
 class ProfileSave(BaseModel):
     data: dict
     onboarding_complete: bool | None = None
+
+
+class NoSpendRequest(BaseModel):
+    date: str
+
+
+@router.post("/no-spend")
+async def mark_no_spend(body: NoSpendRequest, user_id: str = Depends(get_current_user_id)):
+    if not backend.is_postgres():
+        raise HTTPException(status_code=503, detail="Profile storage is unavailable right now.")
+    from app.services.no_spend import NoSpendError, mark_no_spend_day
+
+    try:
+        return mark_no_spend_day(user_id, body.date)
+    except NoSpendError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(f"no-spend update failed: {exc}")
+        raise HTTPException(status_code=503, detail="Could not update No-Spend Day right now.")
 
 
 @router.put("")

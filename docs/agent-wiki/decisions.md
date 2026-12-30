@@ -422,3 +422,11 @@
 - Removed "Actual Android Chrome screenshots with Purch branding." and "Actual iOS Safari screenshots with Purch branding." notes; removed Full install guide link.
 - Removed /install route + components/InstallHelp.tsx; removed Install App row from Settings and /install from preload routes.
 - Frontend build passes; backend unchanged v038; SW purch-v18.
+
+## 2026-12-30 — 053 No-Spend Day Check-in: 8 PM window, 1-day grace, last-reminder prompt (v039 / SW v19)
+
+- Formal naming: feature "No-Spend Day Check-in"; buttons "Confirm No-Spend Day" and "Confirm Yesterday as No-Spend Day"; confirmed state "No-Spend Day Confirmed".
+- Backend: profile no_spend_days (validated/sorted), POST /api/profile/no-spend. Rules: after 8:00 PM local profile time, today or yesterday only, reject existing transaction/check-in/no-spend duplicate (409), reject before 8 PM or older dates (400). Marks target date in both checkins and no_spend_days; profile category/budget sync unaffected.
+- Home: Logging Activity card footer with No-Spend Day Check-in. Today button disabled before 8 PM; 1-day grace button for yesterday after 8 PM. Streak counts checkins + no_spend_days and shows grace pending when yesterday is the only gap. Logging Activity heatmap still counts transactions only; end date still today. /home#logging-activity scrolls to card.
+- Reminders: last chronological reminder per user checks transaction/checkin for that date; if day already counted it is skipped. Otherwise sends "Last Reminder: Log Today or Confirm No-Spend Day" -> /home#logging-activity (or notes 8 PM opening if last reminder is before 20:00). Earlier reminders stay normal Log reminders. SW notification click now uses exact URL: only /log?add=1 opens Add sheet; /home#logging-activity opens Home card.
+- Review: backend 184 passed, 32 skipped; frontend build passes. Backend v039, SW purch-v19.

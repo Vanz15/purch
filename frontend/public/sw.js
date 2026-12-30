@@ -1,5 +1,5 @@
 /* Purch service worker: offline app shell, static asset cache, web push. */
-const VERSION = "purch-v18";
+const VERSION = "purch-v19";
 const STATIC_CACHE = `${VERSION}-static`;
 const PAGE_CACHE = `${VERSION}-pages`;
 const RSC_CACHE = `${VERSION}-rsc`;
@@ -13,7 +13,7 @@ const PRECACHE_ASSETS = [
   "/mascot-base.webp",
 ];
 // A self-contained last-resort offline page (used only if /offline isn't cached).
-const OFFLINE_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline — Purch</title><style>body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f5f5f7;color:#181925;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}main{max-width:380px;background:#fff;border-radius:24px;padding:28px;box-shadow:0 10px 30px rgba(24,25,37,.08)}h1{font-size:24px;margin:0 0 10px}p{line-height:1.6;color:#55555f;font-size:14px}a{display:inline-block;margin-top:14px;margin-right:8px;padding:11px 18px;border-radius:999px;background:#181925;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style></head><body><main><h1>You're offline</h1><p>Purch opened without a connection. Manual logging still works once the app loads; AI chat is paused until you're back online.</p><a href="/log">Open Log</a><a href="/home" style="background:#eceaf8;color:#3f339b">Home</a></main></body></html>`;
+const OFFLINE_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline — Purch</title><style>body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f5f5f7;color:#181925;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}main{max-width:380px;background:#fff;border-radius:24px;padding:28px;box-shadow:0 10px 30px rgba(24,25,37,.08)}h1{font-size:24px;margin:0 0 10px}p{line-height:1.6;color:#55555f;font-size:14px}a{display:inline-block;margin-top:14px;margin-right:8px;padding:11px 18px;border-radius:999px;background:#181925;color:#fff;text-decoration:none;font-weight:600;font-size:14px}</style></head><body><main><h1>You're offline</h1><p>Purch opened without a connection. Manual logging still works once the app loads; AI chat is paused until you're back online.</p><a href="/log">Open Logs</a><a href="/home" style="background:#eceaf8;color:#3f339b">Home</a></main></body></html>`;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -243,10 +243,9 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   const rawUrl = data.url || "/home";
-  const tag = data.tag || "";
-  // Log reminders open the Add sheet directly. Older reminders sent before
-  // url became /log?add=1 are still recognized by their tag.
-  const openAdd = String(tag).startsWith("log-reminder") || isAddEntryTarget(rawUrl) || rawUrl === "/log";
+  // Only the Log reminder URL opens the Add sheet; /home#logging-activity
+  // opens Home and scrolls to the No-Spend Day card.
+  const openAdd = isAddEntryTarget(rawUrl) || rawUrl === "/log";
   const target = new URL(openAdd ? "/log?add=1" : rawUrl, self.location.origin).href;
   event.waitUntil(
     (async () => {
