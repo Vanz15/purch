@@ -15,7 +15,7 @@ import { TextMorph } from "./text-morph";
  *              into a check that draws itself when it's done
  *   reasoning  sentences of reasoning
  *   search     the query, then the sources read
- *   tools      tool calls: reads, edits with +/â counts, commands
+ *   tools      tool calls: reads, edits with +/− counts, commands
  *
  * The header never swaps: "Thinking 6s" morphs into "Thought for
  * 6s" (the seconds roll as they pass), "Searching the web" into
@@ -255,7 +255,7 @@ export function ThinkingTrace({
   const timed = status === "done" && !doneLabel && (variant === "steps" || variant === "reasoning") && took !== undefined;
   const settledLabel =
     status === "error"
-      ? "Couldnât finish"
+      ? "Couldn’t finish"
       : status === "cancelled"
         ? "Stopped"
         : variant === "search"
@@ -416,7 +416,7 @@ export function ThinkingTrace({
                     )}
                     {step.additions !== undefined && (
                       <span className="shrink-0 font-mono text-[11px] tabular-nums">
-                        <span className="text-emerald-600">+{step.additions}</span> <span className="text-red-500">â{step.deletions ?? 0}</span>
+                        <span className="text-emerald-600">+{step.additions}</span> <span className="text-red-500">−{step.deletions ?? 0}</span>
                       </span>
                     )}
                     {trailing}

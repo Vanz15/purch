@@ -400,3 +400,12 @@
 - Prompt grounding in shared user_content + tone/planner/router: recent history is background only; answer/act only on current message; never repeat prior answer or copy prior search queries.
 - Multi-line budget trim lists (Category ₱old → ₱new) parse into set_budget actions; budget_action_node deterministically parses set X budget to N, syncs profile category monthly_limit after set/zero/delete, invalidates analytics cache.
 - Tests: 175 passed, 32 skipped; frontend build passes. Backend v037, SW purch-v15.
+
+## 2026-12-30 — 050 Query reply language follows current message, sources separator + mojibake fix, heatmap includes today, Log -> Logs (v038 / SW v16)
+
+- Router prompt now states language follows CURRENT MESSAGE, not thread history (Tagalog/Taglish message in English thread still filipino/taglish).
+- query_transactions_node uses router plan language: budget remaining, total spent, list, unclear/missing messages reply in Filipino/Taglish when plan language is filipino/taglish, instead of always English.
+- Sources line mojibake fixed in web-research.tsx (double-encoded middle dot, quotes); thinking-trace visible mojibake fixed too.
+- Home Logging Activity passes end=todayStr so today's zero-transaction cell is visible even before first log of the day.
+- User-visible page label Log renamed to Logs in dock, page heading, offline/chat copy.
+- Tests: 178 passed, 32 skipped; frontend build passes. Backend v038, SW purch-v16.

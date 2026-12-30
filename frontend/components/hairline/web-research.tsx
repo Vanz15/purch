@@ -1,5 +1,5 @@
-﻿// Hairline UI Â· web-research Â· MIT License
-// Copyright (c) 2026 Hairline UI Â· https://hairlineui.com/license#components
+﻿// Hairline UI · web-research · MIT License
+// Copyright (c) 2026 Hairline UI · https://hairlineui.com/license#components
 
 "use client";
 
@@ -16,7 +16,7 @@ import { TextMorph } from "./text-morph";
  *              rolls up; each page drops its icon into the
  *              stack (the oldest folds away) while its title
  *              rises in underneath as the last one lifts off
- *   done       the line morphs into "3 searches Â· 9 sources":
+ *   done       the line morphs into "3 searches · 9 sources":
  *              counts roll, words morph, the title row folds
  *              shut and a chevron opens in; open it for the list
  *   error      "Search failed", keeping whatever was found
@@ -396,7 +396,7 @@ export function WebResearch({ status, queries, sources, open: openProp, defaultO
               </span>
             </Reveal>
             <Reveal show={showDot} reduced={reduced} className="shrink-0">
-              <span className="px-1.5 opacity-60">Â·</span>
+              <span className="px-1.5 opacity-60">·</span>
             </Reveal>
             <Reveal show={showSources} reduced={reduced} className="shrink-0">
               <span className="inline-flex items-baseline transition-[padding] duration-500" style={{ paddingLeft: showDot ? 0 : 5, transitionTimingFunction: MORPH }}>
@@ -406,7 +406,7 @@ export function WebResearch({ status, queries, sources, open: openProp, defaultO
               </span>
             </Reveal>
             <Reveal show={status === "searching" && Boolean(query)} reduced={reduced} className="shrink">
-              <span className="block truncate pl-1.5">â{typed}â</span>
+              <span className="block truncate pl-1.5">“{typed}”</span>
             </Reveal>
           </span>
           {/* The page being read; the row folds shut when the work is done. */}
@@ -423,7 +423,7 @@ export function WebResearch({ status, queries, sources, open: openProp, defaultO
               <span className="block pt-0.5">
                 {latest && (
                   <Ticker id={latest.url} reduced={reduced}>
-                    {latest.title ?? hostname(latest.url)} <span className="text-muted-foreground/60">Â· {hostname(latest.url)}</span>
+                    {latest.title ?? hostname(latest.url)} <span className="text-muted-foreground/60">· {hostname(latest.url)}</span>
                   </Ticker>
                 )}
               </span>

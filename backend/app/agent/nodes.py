@@ -185,6 +185,13 @@ def query_transactions_node(state: AgentState) -> AgentState:
     from llm.query_extraction import extract_query_filters
     from db.models import query_transactions, get_budget, get_month_spent, get_user_categories
 
+    plan = state.get("plan")
+    lang = str(plan.get("language") or "").strip().lower() if isinstance(plan, dict) else ""
+    localized = lang in ("filipino", "taglish")
+
+    def t(english: str, filipino: str) -> str:
+        return filipino if localized else english
+
     try:
         categories = get_user_categories(state["user_id"])
     except Exception:
@@ -198,15 +205,20 @@ def query_transactions_node(state: AgentState) -> AgentState:
         state["mood"] = "oops"
         hint = filters.get("category_hint") or "that category"
         if categories:
-            state["response"] = (
+            state["response"] = t(
                 f"I couldn't match “{hint}” to a category you use. "
                 f"Your categories: {', '.join(categories)}. "
-                "Try asking about one of those, or ask about everything."
+                "Try asking about one of those, or ask about everything.",
+                f"Hindi ko ma-match ang “{hint}” sa category mo. "
+                f"Mga category mo: {', '.join(categories)}. "
+                "Subukan ang isa sa mga ito, o itanong ang lahat.",
             )
         else:
-            state["response"] = (
+            state["response"] = t(
                 "You don't have any categories yet — log a transaction first "
-                "(like 'coffee 150') or ask how much you spent overall."
+                "(like 'coffee 150') or ask how much you spent overall.",
+                "Wala ka pang categories — mag-log muna ng transaction "
+                "(hal. 'coffee 150') o itanong ang kabuuang gastos mo.",
             )
         return state
 
@@ -216,12 +228,18 @@ def query_transactions_node(state: AgentState) -> AgentState:
     if filters["query_type"] == "budget_remaining":
         if not filters["category"] or filters["category_mode"] == "exclude":
             state["mood"] = "curious"
-            state["response"] = "Budget tracking only works per specific category — try 'how much food budget is left'."
+            state["response"] = t(
+                "Budget tracking only works per specific category — try 'how much food budget is left'.",
+                "Per specific category lang ang budget tracking — subukan ang 'magkano pa ang food budget ko'.",
+            )
             return state
         limit_amt = get_budget(state["user_id"], filters["category"])
         if limit_amt is None:
             state["mood"] = "curious"
-            state["response"] = f"You haven't set a budget for {filters['category']} yet."
+            state["response"] = t(
+                f"You haven't set a budget for {filters['category']} yet.",
+                f"Wala ka pang naka-set na budget para sa {filters['category']}.",
+            )
             return state
 
         spent = get_month_spent(state["user_id"], filters["category"])
@@ -231,21 +249,30 @@ def query_transactions_node(state: AgentState) -> AgentState:
         if limit_amt == 0:
             if spent > 0:
                 state["mood"] = "alert"
-                state["response"] = (
+                state["response"] = t(
                     f"Your {filters['category']} budget is set to ₱0 — "
-                    f"₱{spent:.2f} spent this month is all over budget."
+                    f"₱{spent:.2f} spent this month is all over budget.",
+                    f"Naka-set sa ₱0 ang {filters['category']} budget mo — "
+                    f"₱{spent:.2f} ang nagastos ngayong buwan, kaya over budget lahat.",
                 )
             else:
-                state["response"] = f"Your {filters['category']} budget is ₱0 and nothing's been spent yet."
+                state["response"] = t(
+                    f"Your {filters['category']} budget is ₱0 and nothing's been spent yet.",
+                    f"Naka-set sa ₱0 ang {filters['category']} budget mo at wala pang nagagastos.",
+                )
             return state
         remaining = limit_amt - spent
         pct = spent / limit_amt
         state["mood"] = "alert" if remaining < 0 else "idle"
 
-        factual = (
+        factual = t(
             f"You're ₱{abs(remaining):.2f} over your {filters['category']} budget this month."
             if remaining < 0 else
-            f"₱{remaining:.2f} left in your {filters['category']} budget this month (₱{spent:.2f} of ₱{limit_amt:.2f} used)."
+            f"₱{remaining:.2f} left in your {filters['category']} budget this month (₱{spent:.2f} of ₱{limit_amt:.2f} used).",
+            f"Over ka na ng ₱{abs(remaining):.2f} sa {filters['category']} budget mo ngayong buwan."
+            if remaining < 0 else
+            f"₱{remaining:.2f} ang natitira sa {filters['category']} budget mo ngayong buwan "
+            f"(₱{spent:.2f} sa ₱{limit_amt:.2f} ang nagamit).",
         )
 
         tone = get_user_tone(state["user_id"])
@@ -260,13 +287,18 @@ def query_transactions_node(state: AgentState) -> AgentState:
         )
         if result["count"] == 0:
             state["mood"] = "curious"
-            state["response"] = (
+            state["response"] = t(
                 f"No transactions found for {category_label} in that period. "
-                "Try a wider date range, or check your categories with 'what categories do I have?'"
+                "Try a wider date range, or check your categories with 'what categories do I have?'",
+                f"Walang nahanap na transactions para sa {category_label} sa period na iyon. "
+                "Subukan ang mas mahabang date range, o i-check ang mga category mo.",
             )
             return state
         lines = [f"- {t['item']}: ₱{t['amount']:.2f} ({t['category']}, {t['tx_timestamp'][:16]})" for t in result["transactions"]]
-        state["response"] = f"Your {category_label} transactions:\n" + "\n".join(lines)
+        state["response"] = t(
+            f"Your {category_label} transactions:",
+            f"Mga {category_label} transaction mo:",
+        ) + "\n" + "\n".join(lines)
         return state
 
     result = query_transactions(
@@ -275,13 +307,16 @@ def query_transactions_node(state: AgentState) -> AgentState:
     )
     if result["count"] == 0:
         state["mood"] = "curious"
-        state["response"] = (
+        state["response"] = t(
             f"No transactions found for {category_label} in that period. "
-            "Try a wider date range, or ask about a different category."
+            "Try a wider date range, or ask about a different category.",
+            f"Walang nahanap na transactions para sa {category_label} sa period na iyon. "
+            "Subukan ang mas mahabang date range, o magtanong tungkol sa ibang category.",
         )
         return state
-    state["response"] = (
-        f"You spent ₱{result['total']:.2f} across {result['count']} transaction(s) in {category_label}."
+    state["response"] = t(
+        f"You spent ₱{result['total']:.2f} across {result['count']} transaction(s) in {category_label}.",
+        f"Nagastos mo ang ₱{result['total']:.2f} sa {result['count']} transaction(s) sa {category_label}.",
     )
     return state
 

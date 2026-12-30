@@ -128,6 +128,8 @@ Tagalog/Filipino, Taglish, typos, shorthand (k = thousand), and pasted text.
 
 CURRENT MESSAGE rule:
 - Recent conversation is background only. The CURRENT MESSAGE is the task.
+- Language follows the CURRENT MESSAGE, not the thread history: a Tagalog or
+  Taglish message in an English thread is still filipino or taglish.
 - If the current message changes topic, ignore the earlier topic and never copy
   prior search queries or plan to repeat an earlier answer.
 - Use history only to resolve clear follow-ups ("that one", "make it 150",

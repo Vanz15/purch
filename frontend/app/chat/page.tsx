@@ -625,7 +625,7 @@ export default function ChatPage() {
     history: HistoryItem[];
   }) {
     if (!online) {
-      setError("You're offline. AI chat is paused — manual logging in Log still works.");
+      setError("You're offline. AI chat is paused — manual logging in Logs still works.");
       return;
     }
     setLiveTrace(null);
@@ -768,7 +768,7 @@ export default function ChatPage() {
           ? "oops"
           : "idle";
   const placeholder = !online
-    ? "You're offline — AI chat is paused. Use Log for manual entries."
+    ? "You're offline — AI chat is paused. Use Logs for manual entries."
     : threadLoading
       ? "Loading chat from your account…"
       : awaitingWallet
@@ -1027,7 +1027,7 @@ export default function ChatPage() {
             {!online && (
               <div role="status" className="mb-2 rounded-xl bg-[#fff8ec] px-3 py-2 text-[12.5px] leading-relaxed text-[#92400e]">
                 You&apos;re offline. AI chat is paused. Manual logging still works in{" "}
-                <Link href="/log" className="font-semibold underline">Log</Link> and syncs when you&apos;re back online.
+                <Link href="/log" className="font-semibold underline">Logs</Link> and syncs when you&apos;re back online.
               </div>
             )}
 

@@ -16,7 +16,7 @@ export default function OfflinePage() {
           </div>
           <h1 className="mt-4 text-[26px] font-semibold tracking-[-0.03em] text-[#181925]">You&apos;re offline</h1>
           <p className="mt-2 text-[14px] leading-relaxed text-[#4b4b57]">
-            Purch could not reach the internet. Manual logging in Log still works and syncs when you are back online.
+            Purch could not reach the internet. Manual logging in Logs still works and syncs when you are back online.
             The AI Personal Assistant is paused offline.
           </p>
           <div className="mt-6 flex flex-col gap-2.5">
@@ -25,7 +25,7 @@ export default function OfflinePage() {
               className="inline-flex items-center justify-center rounded-full bg-[#181925] px-5 py-3 text-[14px] font-semibold no-underline"
               style={{ color: "#ffffff" }}
             >
-              Open Log
+              Open Logs
             </a>
             <a
               href="/home"

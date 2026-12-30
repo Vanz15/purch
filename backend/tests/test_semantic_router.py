@@ -118,6 +118,7 @@ def test_router_one_call_returns_budget_actions_and_plan(monkeypatch):
     user = call["messages"][1]["content"]
     assert "background context only" in user
     assert user.rstrip().endswith(TRIM_MESSAGE)
+    assert "Language follows the CURRENT MESSAGE" in router.SYSTEM_PROMPT
 
 
 def _budget_route():

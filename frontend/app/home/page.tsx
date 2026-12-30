@@ -361,6 +361,7 @@ export default function HomePage() {
         <section className="mt-6">
           <ActivityHeatmap
             data={heatmapDays}
+            end={todayStr}
             weeks={26}
             unit={{ one: "transaction", other: "transactions" }}
             color="var(--chart-1)"

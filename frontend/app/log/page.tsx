@@ -771,7 +771,7 @@ export default function LogPage() {
         <div className="flex items-end justify-between pt-2">
           <div>
             <div className="text-[12px] font-medium uppercase tracking-[0.1em] text-[color:var(--purch-taupe)]">Everything you logged</div>
-            <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Log</h1>
+            <h1 className="m-0 mt-1 text-[30px] font-semibold tracking-tight">Logs</h1>
             <div className="mt-1 text-[13px] text-[#63636f]">
               {updatedAt ? `Last updated ${updatedAt.toLocaleTimeString("en-PH", { hour: "numeric", minute: "2-digit" })}` : "Updating…"}
             </div>

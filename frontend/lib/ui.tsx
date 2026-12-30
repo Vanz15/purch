@@ -110,7 +110,7 @@ import { createClient } from "@/lib/supabase/client";
 const NAV = [
   { href: "/wallets", label: "Wallets", icon: Wallet },
   { href: "/chat", label: "Chat", icon: MessageCircle },
-  { href: "/log", label: "Log", icon: ReceiptText },
+  { href: "/log", label: "Logs", icon: ReceiptText },
 ];
 const HOME_ITEM = { href: "/home", label: "Home", icon: Home };
 
