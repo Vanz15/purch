@@ -8,7 +8,7 @@ class AgentState(TypedDict):
     """
     user_id: str
     message: str                      # the raw_segment for this action
-    action_type: Optional[str]        # set by run_agent from decompose_message
+    action_type: Optional[str]        # set by run_agent from router actions
     is_purchase: Optional[bool]
     intent: Optional[str]             # only set when is_purchase is False
     item: Optional[str]
@@ -26,3 +26,4 @@ class AgentState(TypedDict):
     focus_wallet: Optional[str]      # wallet touched by the previous clause/message
     wallet_changed: Optional[bool]   # wallet balance/name changed by this action
     mood: Optional[str]              # mascot mood: idle/curious/happy/alert/oops
+    plan: Optional[dict]             # unified router reply plan when available

@@ -118,11 +118,47 @@ def _clean(message: str) -> str:
     return text
 
 
+_BUDGET_BULK_CONTEXT_RE = re.compile(
+    r"\b(?:set|change|update|adjust|trim|cut|lower|reduce|budget|monthly\s+categories?)\b", re.I
+)
+_BUDGET_BULK_LINE_RE = re.compile(
+    r"^\s*(?:[-*•]\s*)?(?P<cat>[A-Za-z][A-Za-z0-9 &/'.-]{1,30}?)\s*"
+    r"(?:₱|php\s*|p\s*)?\d[\d,]*(?:\.\d+)?\s*(?:→|->|=>|\bto\b)\s*"
+    r"(?:₱|php\s*|p\s*)?(?P<new>\d[\d,]*(?:\.\d+)?)\b",
+    re.I | re.M,
+)
+
+
+def _bulk_budget_actions(message: str) -> list[dict]:
+    """Parse 'Category ₱old → ₱new' budget-edit lists (e.g. pasted plan trims)."""
+    original = message or ""
+    if not _BUDGET_BULK_CONTEXT_RE.search(original):
+        return []
+    actions: list[dict] = []
+    for m in _BUDGET_BULK_LINE_RE.finditer(original):
+        cat = " ".join(m.group("cat").split()).strip(" -:*")
+        if not cat or len(cat) > 40:
+            continue
+        try:
+            amount = float(m.group("new").replace(",", ""))
+        except ValueError:
+            continue
+        if amount <= 0:
+            continue
+        actions.append({"action_type": "set_budget", "raw_segment": f"set {cat} budget to {amount:g}"})
+        if len(actions) >= 12:
+            break
+    return actions
+
+
 def fast_actions(user_id: str, message: str) -> list[dict] | None:
     """Return a single-action list for obvious intents, else None."""
     text = _clean(message)
     if not text:
         return None
+    bulk_budget = _bulk_budget_actions(message)
+    if bulk_budget:
+        return bulk_budget
     if _MULTI_RE.search(text):
         if _QUESTION_START_RE.match(text) and not _APP_COMMAND_RE.search(text):
             return [{"action_type": "advice", "raw_segment": text}]

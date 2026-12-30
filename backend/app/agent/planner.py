@@ -60,6 +60,11 @@ SYSTEM_PROMPT = """You plan the next reply for Purch, a personal finance assista
 The user may write in English, Tagalog/Filipino, Taglish, or messy shorthand.
 Understand meaning - there are no keyword rules.
 
+Focus ONLY on the CURRENT MESSAGE. Earlier turns are background context: if the
+current message changes topic (e.g. from credit-card advice to setting budgets),
+ignore the previous topic and never copy its search queries. Never plan to repeat
+an earlier answer unless the user explicitly asks to repeat it.
+
 Call plan_response with:
 - language: english | filipino | taglish (match how the user wrote).
 - needs_personal_data: true only if the answer needs the user's own records or

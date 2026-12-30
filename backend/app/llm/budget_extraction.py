@@ -1,4 +1,7 @@
+import html
 import json
+import re
+
 from llm.groq_client import get_client, THINKING_MODEL
 from llm.extraction import CATEGORIES
 
@@ -64,6 +67,33 @@ category_hint is free text — say what the category plainly sounds like
 
 
 from llm.context import user_content
+
+_SET_BUDGET_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?"
+    r"(?:set|change|update|make|put)\s+(?:my\s+|the\s+)?"
+    r"(?P<category>.+?)\s+budget\s+to\s+"
+    r"(?:₱|php\s*|p\s*)?(?P<amount>\d[\d,]*(?:\.\d{1,2})?)\s*$",
+    re.I,
+)
+
+
+def parse_budget_set(message: str) -> dict | None:
+    """Deterministic parser for simple 'set <category> budget to <amount>'.
+
+    Used before the LLM so bulk/plan edits (which fast_path rewrites into this
+    exact shape) never depend on extraction heuristics.
+    """
+    m = _SET_BUDGET_RE.match(message or "")
+    if not m:
+        return None
+    category = " ".join(html.unescape(m.group("category")).split()).strip(" -:*")
+    try:
+        amount = float(m.group("amount").replace(",", ""))
+    except ValueError:
+        return None
+    if not category or len(category) > 40 or amount <= 0:
+        return None
+    return {"category_hint": category, "action": "set", "limit_amount": amount}
 
 
 def extract_budget_action(message: str, history: list[dict] | None = None) -> dict | None:

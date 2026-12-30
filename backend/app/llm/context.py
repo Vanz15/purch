@@ -32,8 +32,8 @@ def user_content(message: str, history: list[dict] | None = None) -> str:
     if not context:
         return message
     return (
-        "Recent conversation (oldest first):\n"
+        "Recent conversation (oldest first; background context only):\n"
         f"{context}\n\n"
-        "Current message:\n"
+        "Current message (answer or act ONLY on this now; if it changes topic, ignore the earlier topic and never repeat an earlier answer):\n"
         f"{message}"
     )

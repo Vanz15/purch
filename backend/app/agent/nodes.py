@@ -1,3 +1,5 @@
+import html
+import json
 import logging
 
 from agent.state import AgentState
@@ -284,6 +286,13 @@ def query_transactions_node(state: AgentState) -> AgentState:
     return state
 
 
+def clarify_node(state: AgentState) -> AgentState:
+    """Ask one clarifying question instead of guessing at an ambiguous action."""
+    state["mood"] = "curious"
+    state["response"] = state["message"]
+    return state
+
+
 def fallback_reply_node(state: AgentState) -> AgentState:
     """Advisor answers: advice questions ("should I buy X?"), greetings and
     general chat. Planner picks language, personal-data need, and search queries;
@@ -297,7 +306,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
     try:
         from agent import planner, tools
 
-        plan = planner.plan_or_fallback(state["message"], state.get("history"))
+        plan = state.get("plan")
+        if not isinstance(plan, dict):
+            plan = planner.plan_or_fallback(state["message"], state.get("history"))
         queries = list(plan.get("search_queries") or [])
         language = str(plan.get("language") or "english")
         activity.step(
@@ -432,15 +443,73 @@ def wallet_action_node(state: AgentState) -> AgentState:
     return state
 
 
+def _sync_profile_category_limit(user_id: str, category: str, limit_amount: float) -> None:
+    """Keep user_profiles.categories[].monthly_limit in step with budgets table."""
+    if not user_id or not category:
+        return
+    try:
+        from sqlalchemy import text
+
+        from app.services.db_backend import get_engine
+
+        target = html.unescape(str(category)).strip().lower()
+        with get_engine().begin() as conn:
+            row = conn.execute(
+                text("SELECT data FROM user_profiles WHERE user_id = :uid"),
+                {"uid": user_id},
+            ).first()
+            if not row or row[0] is None:
+                return
+            data = row[0]
+            if isinstance(data, str):
+                data = json.loads(data)
+            if not isinstance(data, dict):
+                return
+            cats = data.get("categories")
+            if not isinstance(cats, list):
+                return
+            changed = False
+            for c in cats:
+                if not isinstance(c, dict):
+                    continue
+                name = html.unescape(str(c.get("name") or "")).strip().lower()
+                if name == target:
+                    c["monthly_limit"] = float(limit_amount)
+                    changed = True
+            if not changed:
+                return
+            payload = json.dumps(data)
+            if conn.dialect.name == "postgresql":
+                conn.execute(
+                    text(
+                        "UPDATE user_profiles SET data = CAST(:data AS jsonb), "
+                        "updated_at = now() WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id, "data": payload},
+                )
+            else:
+                conn.execute(
+                    text(
+                        "UPDATE user_profiles SET data = :data, "
+                        "updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
+                    ),
+                    {"uid": user_id, "data": payload},
+                )
+    except Exception as exc:
+        logger.warning("profile budget sync failed: %s", exc)
+
+
 def budget_action_node(state: AgentState) -> AgentState:
     """Handles set_budget / zero_budget / delete_budget actions. All three
     route here — extract_budget_action determines which one actually
     happens, since the user's wording (not the decomposer's label alone)
     is the most reliable signal for set vs. zero vs. delete."""
-    from llm.budget_extraction import extract_budget_action
+    from llm.budget_extraction import extract_budget_action, parse_budget_set
     from db.models import set_budget, zero_budget, delete_budget
 
-    parsed = extract_budget_action(state["message"], state.get("history"))
+    parsed = parse_budget_set(state["message"]) or extract_budget_action(
+        state["message"], state.get("history")
+    )
     if parsed is None:
         state["mood"] = "oops"
         state["response"] = (
@@ -455,6 +524,7 @@ def budget_action_node(state: AgentState) -> AgentState:
 
     if action == "delete":
         deleted = delete_budget(state["user_id"], category)
+        _sync_profile_category_limit(state["user_id"], category, 0.0)
         state["response"] = (
             f"Deleted your {category} budget."
             if deleted else
@@ -462,9 +532,11 @@ def budget_action_node(state: AgentState) -> AgentState:
         )
     elif action == "zero":
         zero_budget(state["user_id"], category)
+        _sync_profile_category_limit(state["user_id"], category, 0.0)
         state["response"] = f"{category} budget cleared — set to ₱0."
     else:  # set
         set_budget(state["user_id"], category, parsed["limit_amount"])
+        _sync_profile_category_limit(state["user_id"], category, parsed["limit_amount"])
         state["response"] = f"Budget set: {category} — ₱{parsed['limit_amount']:.2f}/month"
 
     state["budget_action"] = action

@@ -3,10 +3,9 @@
 This replaced the old single-path LangGraph StateGraph (one message ->
 one classification -> one handler -> END). A message can now describe
 several independent things to do ("log coffee 150, then delete my Family
-budget, then set Food budget to 3000") — decompose_message() splits it
-into an ordered list of {action_type, raw_segment}, and this module runs
-each one through its handler in order, in isolation, then combines the
-replies into one response.
+budget, then set Food budget to 3000") — route_message() returns the
+ordered actions + reply plan, and this module runs each action through its
+handler in order, in isolation, then combines the replies into one response.
 
 IMPORTANT for app/routers/chat.py compatibility: chat.py reads specific
 keys off the dict this module returns — response, pending_conversion,
@@ -18,18 +17,24 @@ recent logged transaction still gets its meta/receipt treatment in the
 UI. If you add a new action type, make sure any state chat.py depends on
 is copied over in _merge_into_final too.
 """
+import logging
+
 from llm.decompose import decompose_message
 from agent.fast_path import fast_actions
+from agent.router import route_message
 from agent.state import AgentState
 from agent.nodes import (
     log_transaction_node,
     query_transactions_node,
     budget_action_node,
+    clarify_node,
     fallback_reply_node,
     edit_transaction_node,
     await_conversion_node,
     wallet_action_node,
 )
+
+logger = logging.getLogger("purch.graph")
 
 ACTION_HANDLERS = {
     "log_transaction": log_transaction_node,
@@ -41,7 +46,20 @@ ACTION_HANDLERS = {
     "wallet_action": wallet_action_node,
     "advice": fallback_reply_node,
     "chat": fallback_reply_node,
+    "clarify": clarify_node,
 }
+
+
+def _segment_text(action: dict) -> str:
+    """Let router-filled budget params skip a second extraction LLM."""
+    action_type = str(action.get("action_type") or "")
+    category = str(action.get("category") or "").strip()
+    if action_type == "set_budget" and category and action.get("amount"):
+        return f"set {category} budget to {float(action['amount']):g}"
+    if action_type in ("zero_budget", "delete_budget") and category:
+        verb = "delete" if action_type == "delete_budget" else "remove"
+        return f"{verb} {category} budget"
+    return str(action.get("raw_segment") or "")
 
 
 def _new_segment_state(
@@ -49,6 +67,7 @@ def _new_segment_state(
     action_type: str,
     raw_segment: str,
     history: list[dict] | None = None,
+    plan: dict | None = None,
 ) -> AgentState:
     return {
         "user_id": user_id,
@@ -71,6 +90,7 @@ def _new_segment_state(
         "focus_wallet": "",
         "wallet_changed": False,
         "mood": None,
+        "plan": plan,
     }
 
 
@@ -83,7 +103,7 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
         "pending_conversion", "pending_edit", "transaction_id",
         "category", "amount", "item", "currency", "tx_date",
         "transaction_type", "intent", "is_purchase", "wallet_name",
-        "wallet_note", "mood",
+        "wallet_note", "mood", "budget_action",
     ):
         value = result.get(key)
         if value is not None:
@@ -107,14 +127,27 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
 
 
 def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> dict:
-    # Fast path: skip the LLM decomposer for obvious single-intent messages
-    # (greetings, advice questions, simple purchases, wallet/budget commands).
+    # Primary: one semantic router call understands the current message and
+    # returns both actions and the reply plan. Legacy keyword/decompose/planner
+    # path runs only when that call fails.
+    plan: dict | None = None
     try:
-        actions = fast_actions(user_id, message)
-    except Exception:
-        actions = None
-    if not actions:
-        actions = decompose_message(message, history)
+        route = route_message(message, history)
+        plan = route
+        if route.get("needs_clarification") and route.get("clarification_question"):
+            actions = [{"action_type": "clarify", "raw_segment": route["clarification_question"]}]
+        else:
+            actions = list(route.get("actions") or [])
+            if not actions:
+                actions = [{"action_type": "chat", "raw_segment": message}]
+    except Exception as exc:
+        logger.warning("semantic router failed, using legacy fallback: %s: %s", type(exc).__name__, exc)
+        try:
+            actions = fast_actions(user_id, message)
+        except Exception:
+            actions = None
+        if not actions:
+            actions = decompose_message(message, history)
     try:
         from app.services import activity
 
@@ -148,7 +181,7 @@ def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> 
     focus_wallet = ""
     for action in actions:
         segment_state = _new_segment_state(
-            user_id, action["action_type"], action["raw_segment"], history
+            user_id, action["action_type"], _segment_text(action), history, plan
         )
         segment_state["focus_wallet"] = focus_wallet
         handler = ACTION_HANDLERS.get(action["action_type"], fallback_reply_node)

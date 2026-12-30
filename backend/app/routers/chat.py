@@ -636,7 +636,7 @@ async def send_message(
                 result = backend.run_agent(user_id, prompt, agent_history)
                 response_text = result.get("response") or ""
                 mood = str(result.get("mood") or "")
-                if result.get("wallet_changed"):
+                if result.get("wallet_changed") or result.get("budget_action"):
                     _invalidate_analytics_cache(user_id)
                 if result.get("pending_conversion"):
                     pc = result["pending_conversion"]

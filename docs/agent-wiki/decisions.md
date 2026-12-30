@@ -392,3 +392,11 @@
 - Log now merges profile.categories + commitments + monthly budgets categories, so every monthly category is selectable when adding a transaction (so budget spending updates). Plan adding/editing/removing monthly categories now syncs budgets table in profile.save (upsert limits, delete removed/zero limit rows) so push budget alerts and analytics budgets match Plan.
 - Budget alert notification url changed to /plan#monthly-categories; Plan section has id="monthly-categories" + hash scroll effect; notification click lands on Monthly categories budget section.
 - Backend 165 passed, 32 skipped; frontend build passes. Backend v036, SW purch-v15.
+
+## 2026-12-30 — 049 Semantic message router + current-message grounding + multi-budget trim (v037)
+
+- New backend/app/agent/router.py: one structured route_message call per chat message returns reply language, ordered actions (log_transaction, wallet_action, query_transactions, set/zero/delete_budget, edit_transaction, advice, chat), optional budget category/amount, needs_personal_data, up to 2 generic search_queries, and needs_clarification + question.
+- graph.run_agent now uses the semantic router first (no keyword gate). Budget actions with router category/amount become deterministic set/delete commands and skip extraction LLM. Attached reply plan is reused by fallback_reply_node so advice/search does not call planner again. Clarify action returns the question without running handlers. Legacy fast_path/decompose/planner runs only when router call fails.
+- Prompt grounding in shared user_content + tone/planner/router: recent history is background only; answer/act only on current message; never repeat prior answer or copy prior search queries.
+- Multi-line budget trim lists (Category ₱old → ₱new) parse into set_budget actions; budget_action_node deterministically parses set X budget to N, syncs profile category monthly_limit after set/zero/delete, invalidates analytics cache.
+- Tests: 175 passed, 32 skipped; frontend build passes. Backend v037, SW purch-v15.
