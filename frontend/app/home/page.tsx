@@ -9,58 +9,13 @@ import { PageSkeleton } from "@/components/PageSkeleton";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { ProfileMenu } from "@/components/ProfileMenu";
-import { Profile, analyzeProfile, kindOf, normalizeProfile, peso, planTotal } from "@/lib/profile";
+import { Profile, normalizeProfile, peso, planMath, walletWorth } from "@/lib/profile";
 import type { SpendCategory } from "@/components/hairline/spending-ring";
 import { BalanceMeter } from "@/components/hairline/balance-meter";
-import type { StreakDay } from "@/components/hairline/streak-chain";
 import { ActivityHeatmap } from "@/components/hairline/activity-heatmap";
 import { DonutChart } from "@/components/hairline/donut-chart";
 import { ComboChart } from "@/components/hairline/combo-chart";
-
-function localISODate(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function currentStreak(dates: string[], today = localISODate(new Date())): { count: number; gracePending: boolean } {
-  const set = new Set(dates);
-  const cursor = new Date(`${today}T00:00:00`);
-  const yesterdayDate = new Date(cursor);
-  yesterdayDate.setDate(cursor.getDate() - 1);
-  const yesterday = localISODate(yesterdayDate);
-  // Today is still open; yesterday can be covered by the 1-day grace.
-  if (!set.has(today)) cursor.setDate(cursor.getDate() - 1);
-  let run = 0;
-  let graceUsed = false;
-  let gracePending = false;
-  while (true) {
-    const d = localISODate(cursor);
-    if (set.has(d)) {
-      run += 1;
-      cursor.setDate(cursor.getDate() - 1);
-      continue;
-    }
-    if (d === yesterday && !graceUsed) {
-      graceUsed = true;
-      gracePending = true;
-      cursor.setDate(cursor.getDate() - 1);
-      continue;
-    }
-    break;
-  }
-  return { count: run, gracePending: gracePending && run > 0 };
-}
-
-function bestStreak(dates: string[]): number {
-  const sorted = Array.from(new Set(dates)).sort();
-  let best = 0, run = 0, prev: number | null = null;
-  for (const d of sorted) {
-    const t = new Date(`${d}T00:00:00`).getTime();
-    run = prev !== null && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1;
-    if (run > best) best = run;
-    prev = t;
-  }
-  return best;
-}
+import { autoCheckInToday, confirmNoSpendDay, deriveActivityState, localISODate } from "@/lib/checkin";
 
 const KIND_META = {
   need: { label: "Need", dot: "#9be3b4" },
@@ -212,49 +167,8 @@ export default function HomePage() {
     [analytics]
   );
 
-  // Category limits at or above 80% this month → alert banner (same threshold
-  // the chat uses after logging a purchase).
-  const limitAlerts = useMemo(() => {
-    if (!profile) return [];
-    const spentBy = new Map<string, number>();
-    for (const c of analytics?.categories || []) {
-      spentBy.set(String(c.category || "").trim().toLowerCase(), Number(c.total) || 0);
-    }
-    return profile.categories
-      .filter((c) => Number(c.monthly_limit) > 0)
-      .map((c) => {
-        const limit = Number(c.monthly_limit) || 0;
-        const spent = spentBy.get(c.name.trim().toLowerCase()) ?? 0;
-        return { name: c.name, limit, spent, pct: limit > 0 ? spent / limit : 0 };
-      })
-      .filter((a) => a.pct >= 0.8)
-      .sort((a, b) => b.pct - a.pct);
-  }, [profile, analytics]);
-
   const todayStr = localISODate(now);
-  const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  const yesterdayStr = localISODate(yesterdayDate);
-  const checkins = profile?.checkins || [];
-  const noSpendDays = profile?.no_spend_days || [];
-  const activityDays = useMemo(
-    () => Array.from(new Set([...(profile?.checkins || []), ...(profile?.no_spend_days || [])])),
-    [profile]
-  );
-  const streakInfo = useMemo(() => currentStreak(activityDays, todayStr), [activityDays, todayStr]);
-  const streak = streakInfo.count;
-  const streakHistory = useMemo<StreakDay[]>(() => {
-    const out: StreakDay[] = [];
-    if (activityDays.length === 0) return out; // no history before the first check-in
-    const first = [...activityDays].sort()[0];
-    for (let i = 29; i >= 1; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
-      const iso = localISODate(d);
-      if (iso < first) continue;
-      out.push(activityDays.includes(iso) ? "done" : "missed");
-    }
-    return out;
-  }, [activityDays, now]);
-
+  const yesterdayStr = localISODate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
   const hasTxToday = useMemo(
     () =>
       (txs || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === todayStr) ||
@@ -267,27 +181,27 @@ export default function HomePage() {
       (analytics?.recent || []).some((tx: any) => String(tx?.tx_timestamp || "").slice(0, 10) === yesterdayStr),
     [txs, analytics, yesterdayStr]
   );
-  const todayNoSpend = noSpendDays.includes(todayStr) && !hasTxToday;
-  const todayChecked = checkins.includes(todayStr);
-  const yesterdayChecked = checkins.includes(yesterdayStr) || noSpendDays.includes(yesterdayStr);
-  const noSpendOpen = now.getHours() >= 20;
-  const canConfirmToday = noSpendOpen && !todayChecked && !todayNoSpend && !hasTxToday;
-  const showGrace = !yesterdayChecked && !hasTxYesterday;
-  const canConfirmYesterday = noSpendOpen && showGrace;
-
-  async function completeToday() {
-    if (!profile || profile.checkins.includes(todayStr)) return;
-    const next = normalizeProfile({ ...profile, checkins: [...profile.checkins, todayStr].slice(-400) });
-    await api.profile.save(next, true);
-    setProfile(next);
-  }
+  const activity = useMemo(
+    () => deriveActivityState(profile, { now, hasTxToday, hasTxYesterday }),
+    [profile, now, hasTxToday, hasTxYesterday]
+  );
+  const {
+    streak,
+    gracePending,
+    todayNoSpend,
+    todayChecked,
+    noSpendOpen,
+    canConfirmToday,
+    showGrace,
+    canConfirmYesterday,
+  } = activity;
 
   async function confirmNoSpend(target: "today" | "yesterday") {
     if (!profile || noSpendBusy) return;
     setNoSpendBusy(target);
     setNoSpendError("");
     try {
-      const res = await api.profile.markNoSpend(target === "today" ? todayStr : yesterdayStr);
+      const res = await confirmNoSpendDay(target, now);
       setProfile((cur) =>
         cur ? normalizeProfile({ ...cur, checkins: res.checkins, no_spend_days: res.no_spend_days }) : cur
       );
@@ -302,9 +216,15 @@ export default function HomePage() {
   // First logged expense of the day automatically keeps the streak alive.
   useEffect(() => {
     if (!profile || !analytics) return;
-    if (profile.checkins.includes(todayStr)) return;
+    if (activity.todayChecked) return;
     const hasRecentToday = (analytics.recent || []).some((tx: any) => String(tx.tx_timestamp || "").slice(0, 10) === todayStr);
-    if (hasRecentToday) completeToday().catch(() => {});
+    if (!hasRecentToday) return;
+    void autoCheckInToday().then((res) => {
+      if (!res) return;
+      setProfile((cur) =>
+        cur ? normalizeProfile({ ...cur, checkins: res.checkins, no_spend_days: res.no_spend_days }) : cur
+      );
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, analytics, todayStr]);
 
@@ -322,45 +242,9 @@ export default function HomePage() {
     return () => window.removeEventListener("hashchange", scroll);
   }, [loading, profile]);
 
-  // Hero card 1: net worth from active wallets (same formula as Accounts).
-  const worth = useMemo(() => {
-    const active = wallets.filter((w) => !w.is_archived);
-    const isDebt = (t: string) => t === "Debt" || t === "Loan";
-    const debts = active.filter((w) => isDebt(w.wallet_type)).reduce((s, w) => s + Number(w.balance || 0), 0);
-    const owedToYou = active.filter((w) => w.wallet_type === "Lent").reduce((s, w) => s + Number(w.balance || 0), 0);
-    const cashAndSavings = active.filter((w) => !isDebt(w.wallet_type) && w.wallet_type !== "Lent").reduce((s, w) => s + Number(w.balance || 0), 0);
-    const assets = cashAndSavings + owedToYou;
-    const netWorth = assets - debts;
-    const total = assets + debts;
-    return {
-      count: active.length,
-      cashAndSavings,
-      owedToYou,
-      assets,
-      debts,
-      netWorth,
-      assetShare: total > 0 ? (assets / total) * 100 : 0,
-      debtShare: total > 0 ? (debts / total) * 100 : 0,
-    };
-  }, [wallets]);
-
-  const view = useMemo(() => {
-    if (!profile) return null;
-    const a = analyzeProfile(profile);
-    const byKind = { need: 0, want: 0, giving: 0 };
-    for (const c of analytics?.categories || []) {
-      const k = kindOf(profile, c.category) || "want";
-      byKind[k] += Number(c.total || 0);
-    }
-    const spent = Number(analytics?.kpi?.total || 0);
-    const plan = planTotal(profile);
-    const left = plan - spent;
-    const pct = plan > 0 ? Math.min(100, (spent / plan) * 100) : 0;
-    const nextDue = [...(profile.commitments || [])].sort((x, y) => x.due_day - y.due_day)[0];
-    let note = a.priority;
-    if (plan > 0 && spent > plan) note = `You are ${peso(spent - plan)} over your ${peso(plan)} plan this month. Ease off wants until the month closes.`;
-    return { a, spent, plan, left, pct, byKind, recent: analytics?.recent || [], nextDue, note, monthLabel: analytics?.month_label || "This month" };
-  }, [profile, analytics]);
+  const worth = useMemo(() => walletWorth(wallets), [wallets]);
+  const view = useMemo(() => (profile ? planMath(profile, analytics) : null), [profile, analytics]);
+  const limitAlerts = view?.limitAlerts || [];
 
   function goToSlide(index: number) {
     const next = Math.max(0, Math.min(SLIDE_COUNT - 1, index));
@@ -421,7 +305,6 @@ export default function HomePage() {
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const dateLine = new Date().toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric" });
   const ef = view.a;
-  const duesAll = (profile.commitments || []).reduce((s, c) => s + Number(c.amount || 0), 0);
 
   return (
     <PageShell active="/home">
@@ -491,7 +374,7 @@ export default function HomePage() {
               </button>
             ) : null}
 
-            {streakInfo.gracePending && (
+            {gracePending && (
               <p className="m-0 mt-3 text-[12px] leading-relaxed text-[#92400e]">
                 One-day grace pending for yesterday. Confirm it before midnight to keep your streak.
               </p>
@@ -786,7 +669,7 @@ export default function HomePage() {
                   <div className="text-[14px] font-medium">Dues each month</div>
                   <div className="mt-0.5 text-[13px] text-[#63636f]">{view.nextDue ? `Next: ${view.nextDue.name} on day ${view.nextDue.due_day}` : "No commitments added"}</div>
                 </div>
-                <span className="text-[16px] font-semibold tabular-nums">{peso(duesAll)}</span>
+                <span className="text-[16px] font-semibold tabular-nums">{peso(view.dues)}</span>
               </div>
             )}
             {ef.fiYears > 0 && (

@@ -91,7 +91,7 @@ def _bal(env, name):
 
 
 def _script_decompose(env, monkeypatch, actions):
-    monkeypatch.setattr(env["graph"], "decompose_message", lambda message, history=None: actions)
+    monkeypatch.setattr(env["graph"], "plan_turn", lambda user_id, message, history=None: (None, actions))
 
 
 # --------------------------------------------------------------------------- #
@@ -230,7 +230,7 @@ def _stub_log_tx(env, monkeypatch, item="coffee", amount=150, category="Food"):
         "transaction_type": "purchase", "currency": "PHP", "tx_date": None,
     })
     monkeypatch.setattr(env["nodes"], "resolve_category", lambda user_id, hint: category)
-    monkeypatch.setattr(env["nodes"], "insert_transaction", lambda **kw: 501)
+    monkeypatch.setattr(env["chat"].backend, "insert_transaction", lambda *a, **kw: 501)
 
 
 def test_log_transaction_and_wallet_action_both_run(chat_env, monkeypatch):

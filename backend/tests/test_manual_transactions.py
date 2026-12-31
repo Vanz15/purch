@@ -250,11 +250,13 @@ class _FakeConn:
 
 
 def _update_env(monkeypatch, row):
+    from app.services import db_backend, money_movement
+
     calls = {"update": [], "revise": [], "relink": [], "relink_transfer": [], "invalidate": []}
     engine = type("E", (), {"connect": lambda self: _FakeConn(row)})()
-    monkeypatch.setattr(tx, "get_engine", lambda: engine)
-    monkeypatch.setattr(tx, "supports_wallet_column", lambda e: True)
-    monkeypatch.setattr(tx, "supports_transaction_type", lambda e: True)
+    monkeypatch.setattr(db_backend, "get_engine", lambda: engine)
+    monkeypatch.setattr(money_movement, "supports_wallet_column", lambda e: True)
+    monkeypatch.setattr(money_movement, "supports_transaction_type", lambda e: True)
     monkeypatch.setattr(tx.backend, "is_postgres", lambda: True)
     monkeypatch.setattr(tx.backend, "update_transaction", lambda *a, **k: calls["update"].append(k) or True)
     monkeypatch.setattr(tx.wallet_service, "revise_transaction_wallet", lambda *a: calls["revise"].append(a[1:]))

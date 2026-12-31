@@ -47,17 +47,14 @@ def test_deterministic_budget_set_skips_llm_and_syncs_profile(monkeypatch):
         "extract_budget_action",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("LLM should not run for set X budget to N")),
     )
-    calls = {}
+    calls = []
+    from app.services import category_budgets
+
     monkeypatch.setattr(nodes, "resolve_category", lambda uid, hint: hint)
     monkeypatch.setattr(
-        db_models,
-        "set_budget",
-        lambda uid, cat, amount, period="monthly": calls.setdefault("budget", []).append((uid, cat, amount)),
-    )
-    monkeypatch.setattr(
-        nodes,
-        "_sync_profile_category_limit",
-        lambda uid, cat, amount: calls.setdefault("profile", []).append((uid, cat, amount)),
+        category_budgets,
+        "set_limit",
+        lambda uid, cat, amount, period="monthly": calls.append((uid, cat, amount)) or cat,
     )
     state = {
         "user_id": "alice",
@@ -69,18 +66,20 @@ def test_deterministic_budget_set_skips_llm_and_syncs_profile(monkeypatch):
     assert out["budget_action"] == "set"
     assert out["category"] == "Dining Out"
     assert "Dining Out" in out["response"] and "800.00" in out["response"]
-    assert calls["budget"] == [("alice", "Dining Out", 800.0)]
-    assert calls["profile"] == [("alice", "Dining Out", 800.0)]
+    assert calls == [("alice", "Dining Out", 800.0)]
 
 
 def test_profile_category_limit_sync_updates_only_matching_category(monkeypatch):
-    import agent.nodes as nodes
-    from app.services import db_backend
+    from app.services import category_budgets, db_backend
 
     engine = create_engine("sqlite:///:memory:", future=True)
     with engine.begin() as conn:
         conn.execute(text(
             "CREATE TABLE user_profiles (user_id TEXT PRIMARY KEY, data TEXT, updated_at TIMESTAMP)"
+        ))
+        conn.execute(text(
+            "CREATE TABLE budgets (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT, category TEXT, "
+            "limit_amount REAL, period TEXT, UNIQUE(user_id, category, period))"
         ))
         conn.execute(
             text("INSERT INTO user_profiles (user_id, data) VALUES (:uid, :data)"),
@@ -95,8 +94,8 @@ def test_profile_category_limit_sync_updates_only_matching_category(monkeypatch)
             },
         )
     monkeypatch.setattr(db_backend, "get_engine", lambda: engine)
-    nodes._sync_profile_category_limit("alice", "dining out", 800.0)
-    nodes._sync_profile_category_limit("alice", "Shopping", 0.0)
+    category_budgets.set_limit("alice", "dining out", 800.0)
+    category_budgets.clear_limit("alice", "Shopping")
     with engine.connect() as conn:
         data = json.loads(conn.execute(text("SELECT data FROM user_profiles WHERE user_id='alice'")).scalar())
     limits = {c["name"]: c["monthly_limit"] for c in data["categories"]}
@@ -109,23 +108,18 @@ def test_run_agent_executes_all_trim_budget_actions_without_repeating_credit_adv
     import db.models as db_models
 
     set_calls = []
-    profile_calls = []
+    from app.services import category_budgets
+
     monkeypatch.setattr(nodes, "resolve_category", lambda uid, hint: hint)
     monkeypatch.setattr(
-        db_models,
-        "set_budget",
-        lambda uid, cat, amount, period="monthly": set_calls.append((cat, float(amount))),
-    )
-    monkeypatch.setattr(
-        nodes,
-        "_sync_profile_category_limit",
-        lambda uid, cat, amount: profile_calls.append((cat, float(amount))),
+        category_budgets,
+        "set_limit",
+        lambda uid, cat, amount, period="monthly": set_calls.append((cat, float(amount))) or cat,
     )
     monkeypatch.setattr(db_models, "log_interaction", lambda **kwargs: None)
 
     out = graph.run_agent("alice", TRIM_MESSAGE, CREDIT_HISTORY)
     assert set_calls == [("Dining Out", 800.0), ("Shopping", 500.0), ("Other", 1000.0)]
-    assert profile_calls == set_calls
     assert out["budget_action"] == "set"
     assert "Dining Out" in out["response"]
     assert "Shopping" in out["response"]
@@ -145,8 +139,10 @@ def test_prompts_ground_on_current_message_not_prior_topic(monkeypatch):
     assert context.rstrip().endswith(TRIM_MESSAGE)
     assert context.index("credit card") < context.index(TRIM_MESSAGE)
 
-    assert "Focus ONLY on the CURRENT MESSAGE" in planner.SYSTEM_PROMPT
-    assert "never copy its search queries" in planner.SYSTEM_PROMPT
+    from agent import router
+
+    assert "Focus ONLY on the CURRENT MESSAGE" in router.SYSTEM_PROMPT
+    assert "never copy its search queries" in router.SYSTEM_PROMPT
 
     captured = {}
 

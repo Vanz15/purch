@@ -14,15 +14,42 @@ import logging
 import math
 import re
 
-from agent.planner import LANGUAGES, _as_bool, _clean_query
 from llm.context import user_content
-from llm.decompose import ACTION_TYPES
 from llm.groq_client import THINKING_MODEL, get_client
 
 logger = logging.getLogger("purch.router")
 
+LANGUAGES = ("english", "filipino", "taglish")
+ACTION_TYPES = [
+    "log_transaction",
+    "wallet_action",
+    "query_transactions",
+    "set_budget",
+    "zero_budget",
+    "delete_budget",
+    "edit_transaction",
+    "advice",
+    "chat",
+]
 BUDGET_ACTIONS = {"set_budget", "zero_budget", "delete_budget"}
 MAX_ACTIONS = 12
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return bool(value)
+
+
+def _clean_query(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    q = " ".join(value.split()).strip()
+    q = re.sub(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b", " ", q)
+    q = re.sub(r"\+?\d[\d\s-]{8,}\d", " ", q)
+    return " ".join(q.split())[:160]
 
 ROUTE_TOOL = {
     "type": "function",
@@ -122,7 +149,7 @@ ROUTE_TOOL = {
     },
 }
 
-SYSTEM_PROMPT = """You are Purch's message router. Read the CURRENT MESSAGE and
+SYSTEM_PROMPT = """You are Purch's message router. Focus ONLY on the CURRENT MESSAGE and
 decide what the user means. Do not rely on keywords; understand English,
 Tagalog/Filipino, Taglish, typos, shorthand (k = thousand), and pasted text.
 
@@ -130,8 +157,7 @@ CURRENT MESSAGE rule:
 - Recent conversation is background only. The CURRENT MESSAGE is the task.
 - Language follows the CURRENT MESSAGE, not the thread history: a Tagalog or
   Taglish message in an English thread is still filipino or taglish.
-- If the current message changes topic, ignore the earlier topic and never copy
-  prior search queries or plan to repeat an earlier answer.
+- If the current message changes topic, ignore earlier topic and never copy its search queries or repeat an earlier answer.
 - Use history only to resolve clear follow-ups ("that one", "make it 150",
   "from my gcash"). If the current message is a self-contained request (for
   example a pasted plan followed by "can you set this:"), act on it directly.
@@ -311,3 +337,33 @@ def route_message(message: str, history: list[dict] | None = None) -> dict:
     if not isinstance(args, dict):
         raise RuntimeError("router returned invalid route")
     return coerce_route(args, message)
+
+
+def plan_turn(user_id: str, message: str, history: list[dict] | None = None) -> tuple[dict | None, list[dict]]:
+    """One planning module for callers: semantic plan plus ordered actions.
+
+    Deterministic parsing and the legacy LLM fallback are implementation details
+    used only when the semantic router call fails.
+    """
+    try:
+        route = route_message(message, history)
+        if route.get("needs_clarification") and route.get("clarification_question"):
+            actions = [{"action_type": "clarify", "raw_segment": route["clarification_question"]}]
+        else:
+            actions = list(route.get("actions") or [])
+            if not actions:
+                actions = [{"action_type": "chat", "raw_segment": message}]
+        return route, actions
+    except Exception as exc:
+        logger.warning("semantic router failed, using fallback: %s: %s", type(exc).__name__, exc)
+        try:
+            from agent.fast_path import fast_actions
+
+            actions = fast_actions(user_id, message)
+        except Exception:
+            actions = None
+        if not actions:
+            from llm.decompose import decompose_message
+
+            actions = decompose_message(message, history)
+        return None, actions

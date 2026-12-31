@@ -19,9 +19,7 @@ is copied over in _merge_into_final too.
 """
 import logging
 
-from llm.decompose import decompose_message
-from agent.fast_path import fast_actions
-from agent.router import route_message
+from agent.router import plan_turn
 from agent.state import AgentState
 from agent.nodes import (
     log_transaction_node,
@@ -127,27 +125,8 @@ def _merge_into_final(final: dict, result: AgentState) -> None:
 
 
 def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> dict:
-    # Primary: one semantic router call understands the current message and
-    # returns both actions and the reply plan. Legacy keyword/decompose/planner
-    # path runs only when that call fails.
-    plan: dict | None = None
-    try:
-        route = route_message(message, history)
-        plan = route
-        if route.get("needs_clarification") and route.get("clarification_question"):
-            actions = [{"action_type": "clarify", "raw_segment": route["clarification_question"]}]
-        else:
-            actions = list(route.get("actions") or [])
-            if not actions:
-                actions = [{"action_type": "chat", "raw_segment": message}]
-    except Exception as exc:
-        logger.warning("semantic router failed, using legacy fallback: %s: %s", type(exc).__name__, exc)
-        try:
-            actions = fast_actions(user_id, message)
-        except Exception:
-            actions = None
-        if not actions:
-            actions = decompose_message(message, history)
+    # One planning module returns the reply plan plus ordered actions; fallback lives inside it.
+    plan, actions = plan_turn(user_id, message, history)
     try:
         from app.services import activity
 

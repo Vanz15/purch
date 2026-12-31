@@ -22,6 +22,11 @@ def wallets(tmp_path, monkeypatch):
             "note TEXT, color TEXT, is_archived BOOLEAN DEFAULT 0, created_at TIMESTAMP, updated_at TIMESTAMP)"
         ))
         conn.execute(text(
+            "CREATE TABLE wallet_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, wallet_id INTEGER, "
+            "user_id TEXT, transaction_id INTEGER, amount_delta REAL, entry_type TEXT, description TEXT, "
+            "created_at TIMESTAMP)"
+        ))
+        conn.execute(text(
             "INSERT INTO wallets (id, user_id, name, wallet_type, balance, is_archived, color) VALUES "
             "(1, 'alice', 'Gcash', 'Bank', 1500, 0, ''), (2, 'alice', 'Cash', 'Cash', 500, 0, '')"
         ))
@@ -109,14 +114,19 @@ def test_question_with_and_but_real_command_still_decomposes(wallets):
 def test_graph_skips_decompose_llm_on_fast_path(wallets, monkeypatch):
     import agent.graph as graph
     import agent.nodes as nodes
+    import agent.router as router
+    import llm.decompose as decompose
 
-    monkeypatch.setattr(graph, "decompose_message", lambda *a, **k: (_ for _ in ()).throw(AssertionError("decompose LLM should be skipped")))
+    monkeypatch.setattr(router, "route_message", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("llm down")))
+    monkeypatch.setattr(decompose, "decompose_message", lambda *a, **k: (_ for _ in ()).throw(AssertionError("decompose LLM should be skipped")))
     monkeypatch.setattr(nodes, "extract_transaction", lambda message, history=None: {
         "item": "coffee", "amount": 150, "category_hint": "Food",
         "transaction_type": "purchase", "currency": "PHP", "tx_date": None,
     })
     monkeypatch.setattr(nodes, "resolve_category", lambda uid, hint: "Food")
-    monkeypatch.setattr(nodes, "insert_transaction", lambda **kw: 77)
+    from app.services import bootstrap as backend
+
+    monkeypatch.setattr(backend, "insert_transaction", lambda *a, **kw: 77)
     import db.models as db_models
 
     monkeypatch.setattr(db_models, "log_interaction", lambda **k: None)

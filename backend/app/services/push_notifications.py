@@ -418,18 +418,16 @@ def due_reminder_times(
     checks yesterday's date so 23:55 reminders still fire at 00:05.
     """
     from datetime import datetime, timedelta, timezone
-    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-    try:
-        tz = ZoneInfo(tz_name or "Asia/Manila")
-    except (ZoneInfoNotFoundError, ValueError):
-        tz = ZoneInfo("Asia/Manila")
+    from app.services.local_calendar import local_now as calendar_now, timezone_for
+
+    tz = timezone_for(tz_name)
     if now_utc is None:
         local_now = datetime.now(tz)
     else:
         if now_utc.tzinfo is None:
             now_utc = now_utc.replace(tzinfo=timezone.utc)
-        local_now = now_utc.astimezone(tz)
+        local_now = calendar_now(tz_name, now_utc)
     window = max(0, int(window_minutes)) * 60
     due: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -498,7 +496,8 @@ def run_due_reminders(now_utc=None, window_minutes: int = 20) -> dict:
 
     from datetime import date as _date
 
-    from app.services.no_spend import has_transaction_on_date, local_now
+    from app.services.local_calendar import local_now
+    from app.services.no_spend import has_transaction_on_date
 
     sent = skipped = 0
     notified_users: set[tuple[str, str, str]] = set()

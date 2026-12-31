@@ -8,45 +8,38 @@ one, without making timezone detection a prerequisite for rendering.
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, time, tzinfo
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from datetime import date, datetime
 
-PHILIPPINES_TIMEZONE = "Asia/Manila"
+from app.services.local_calendar import (
+    DEFAULT_TIMEZONE,
+    local_now,
+    timezone_for,
+    today_local,
+)
+
+PHILIPPINES_TIMEZONE = DEFAULT_TIMEZONE
 
 
-def _timezone_or_default(timezone_name: str) -> tzinfo:
-    return ZoneInfo(display_timezone(timezone_name))
+def _timezone_or_default(timezone_name: str):
+    return timezone_for(timezone_name)
 
 
 def display_timezone(timezone_name: str = "") -> str:
     """Return a validated IANA timezone name, defaulting to Philippines time."""
-    candidate = timezone_name.strip() if timezone_name else ""
-    if not candidate:
-        return PHILIPPINES_TIMEZONE
-    try:
-        ZoneInfo(candidate)
-        return candidate
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        logging.exception(
-            f"Invalid display timezone; using Philippines time: {exc}"
-        )
-        return PHILIPPINES_TIMEZONE
+    return timezone_for(timezone_name).key
 
 
 def now_display(timezone_name: str = "", include_timezone: bool = False) -> str:
     """Format the current server time for a compact Purch UI label."""
     zone_name = display_timezone(timezone_name)
-    current = datetime.now(_timezone_or_default(zone_name))
-    value = current.strftime("%I:%M %p").lstrip("0")
+    value = local_now(zone_name).strftime("%I:%M %p").lstrip("0")
     if include_timezone:
         return f"{value} · {zone_name}"
     return value
 
 
 def today_in_timezone(timezone_name: str = "") -> date:
-    return datetime.now(
-        _timezone_or_default(display_timezone(timezone_name))
-    ).date()
+    return today_local(timezone_name)
 
 
 def month_label(day: date, timezone_name: str = "") -> str:

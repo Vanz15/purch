@@ -21,21 +21,25 @@ from app.services.time_utils import format_stored_timestamp
 
 install_safe_groq_calls()
 
-# IMPORTANT: apply the Postgres/Supabase patch BEFORE agent.* imports.
-# `agent.nodes` does `from db.models import insert_transaction, get_user_tone`
-# at module load, so the patch has to reach db.models first — otherwise
-# the agent will have captured the SQLite implementations by name.
+# Select one persistence adapter once at startup; db.models is a stable facade.
 try:
-    from app.services.db_backend import USE_POSTGRES, apply_patch_if_needed
+    from app.services.persistence import ensure_user, init_db, select_backend
 
-    _POSTGRES_ACTIVE = apply_patch_if_needed()
+    _POSTGRES_ACTIVE = select_backend()
 except Exception as e:
-    logging.exception(f"Postgres patch failed to apply: {e}")
-    USE_POSTGRES = False
+    logging.exception(f"Persistence backend selection failed: {e}")
     _POSTGRES_ACTIVE = False
 
+    def select_backend():
+        return False
+
+    def ensure_user(user_id):
+        return None
+
+    def init_db():
+        return None
+
 try:
-    from db.connection import ensure_user, init_db
     from db.models import (
         delete_transaction,
         get_user_tone,

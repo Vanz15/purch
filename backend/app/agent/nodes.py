@@ -1,5 +1,3 @@
-import html
-import json
 import logging
 
 from agent.state import AgentState
@@ -73,56 +71,29 @@ def _finalize_transaction(state: AgentState) -> AgentState:
     budget warning. Split out from log_transaction_node so
     await_conversion_node can call it after a currency reply too."""
     from db.models import get_budget, get_month_spent
+    from app.services import money_movement
 
     tx_type = str(state.get("transaction_type") or "purchase")
-    tx_id = insert_transaction(
-        user_id=state["user_id"],
-        raw_text=state["message"],
-        item=state["item"],
-        amount=state["amount"],
-        category=state["category"],
-        tx_date=state.get("tx_date"),
-        transaction_type=tx_type,
-    )
-    state["transaction_id"] = tx_id
-
-    # Detect wallet from the raw segment and apply balance movement
     try:
-        from app.services import wallet_backend
-        if wallet_backend.available():
-            wallets = wallet_backend.list_wallets(state["user_id"])
-            match = wallet_backend.detect_wallet_in_text(wallets, state["message"])
-            if match is None:
-                try:
-                    from app.services import wallet_llm
-                    hint = wallet_llm.extract_wallet_reference(state["message"])
-                    if hint:
-                        match = wallet_backend.match_wallet(wallets, hint)
-                except Exception:
-                    pass
-            if match is not None:
-                updated = wallet_backend.apply_transaction(
-                    state["user_id"], int(match["id"]),
-                    float(state["amount"]), state["item"], tx_id, tx_type,
-                )
-                if tx_id:
-                    from app.services.db_backend import get_engine
-                    from sqlalchemy import text as sa_text
-                    try:
-                        engine = get_engine()
-                        with engine.begin() as conn:
-                            conn.execute(
-                                sa_text("UPDATE transactions SET wallet = :w WHERE id = :id AND user_id = :uid"),
-                                {"w": match["name"], "id": tx_id, "uid": state["user_id"]},
-                            )
-                    except Exception:
-                        pass
-                state["wallet_name"] = match.get("name", "")
-                state["wallet_note"] = (
-                    wallet_backend.movement_note(updated, tx_type) if updated else ""
-                )
-    except Exception:
-        pass
+        out = money_movement.record_single(
+            state["user_id"],
+            item=str(state["item"] or ""),
+            amount=float(state["amount"] or 0),
+            category=str(state["category"] or ""),
+            tx_type=tx_type,
+            raw_text=str(state.get("message") or ""),
+            tx_date=state.get("tx_date"),
+            wallet_text=str(state.get("message") or ""),
+        )
+    except money_movement.MoneyMovementError as exc:
+        state["mood"] = "oops"
+        state["response"] = exc.detail
+        return state
+    tx_id = int(out["transaction_id"])
+    state["transaction_id"] = tx_id
+    if out.get("wallet_name"):
+        state["wallet_name"] = out["wallet_name"]
+        state["wallet_note"] = out.get("wallet_note") or ""
 
     symbol = "₱" if state["currency"] == "PHP" else "$"
     # No extra LLM call for a tone comment: the terse confirmation below is the
@@ -478,69 +449,10 @@ def wallet_action_node(state: AgentState) -> AgentState:
     return state
 
 
-def _sync_profile_category_limit(user_id: str, category: str, limit_amount: float) -> None:
-    """Keep user_profiles.categories[].monthly_limit in step with budgets table."""
-    if not user_id or not category:
-        return
-    try:
-        from sqlalchemy import text
-
-        from app.services.db_backend import get_engine
-
-        target = html.unescape(str(category)).strip().lower()
-        with get_engine().begin() as conn:
-            row = conn.execute(
-                text("SELECT data FROM user_profiles WHERE user_id = :uid"),
-                {"uid": user_id},
-            ).first()
-            if not row or row[0] is None:
-                return
-            data = row[0]
-            if isinstance(data, str):
-                data = json.loads(data)
-            if not isinstance(data, dict):
-                return
-            cats = data.get("categories")
-            if not isinstance(cats, list):
-                return
-            changed = False
-            for c in cats:
-                if not isinstance(c, dict):
-                    continue
-                name = html.unescape(str(c.get("name") or "")).strip().lower()
-                if name == target:
-                    c["monthly_limit"] = float(limit_amount)
-                    changed = True
-            if not changed:
-                return
-            payload = json.dumps(data)
-            if conn.dialect.name == "postgresql":
-                conn.execute(
-                    text(
-                        "UPDATE user_profiles SET data = CAST(:data AS jsonb), "
-                        "updated_at = now() WHERE user_id = :uid"
-                    ),
-                    {"uid": user_id, "data": payload},
-                )
-            else:
-                conn.execute(
-                    text(
-                        "UPDATE user_profiles SET data = :data, "
-                        "updated_at = CURRENT_TIMESTAMP WHERE user_id = :uid"
-                    ),
-                    {"uid": user_id, "data": payload},
-                )
-    except Exception as exc:
-        logger.warning("profile budget sync failed: %s", exc)
-
-
 def budget_action_node(state: AgentState) -> AgentState:
-    """Handles set_budget / zero_budget / delete_budget actions. All three
-    route here — extract_budget_action determines which one actually
-    happens, since the user's wording (not the decomposer's label alone)
-    is the most reliable signal for set vs. zero vs. delete."""
+    """Handles set_budget / zero_budget / delete_budget through the category-budget module."""
     from llm.budget_extraction import extract_budget_action, parse_budget_set
-    from db.models import set_budget, zero_budget, delete_budget
+    from app.services import category_budgets
 
     parsed = parse_budget_set(state["message"]) or extract_budget_action(
         state["message"], state.get("history")
@@ -557,22 +469,24 @@ def budget_action_node(state: AgentState) -> AgentState:
     category = resolve_category(state["user_id"], parsed["category_hint"])
     action = parsed["action"]
 
-    if action == "delete":
-        deleted = delete_budget(state["user_id"], category)
-        _sync_profile_category_limit(state["user_id"], category, 0.0)
-        state["response"] = (
-            f"Deleted your {category} budget."
-            if deleted else
-            f"You didn't have a budget set for {category}."
-        )
-    elif action == "zero":
-        zero_budget(state["user_id"], category)
-        _sync_profile_category_limit(state["user_id"], category, 0.0)
-        state["response"] = f"{category} budget cleared — set to ₱0."
-    else:  # set
-        set_budget(state["user_id"], category, parsed["limit_amount"])
-        _sync_profile_category_limit(state["user_id"], category, parsed["limit_amount"])
-        state["response"] = f"Budget set: {category} — ₱{parsed['limit_amount']:.2f}/month"
+    try:
+        if action == "delete":
+            deleted = category_budgets.delete_category(state["user_id"], category)
+            state["response"] = (
+                f"Deleted your {category} budget."
+                if deleted else
+                f"You didn't have a budget set for {category}."
+            )
+        elif action == "zero":
+            category_budgets.clear_limit(state["user_id"], category)
+            state["response"] = f"{category} budget cleared — set to ₱0."
+        else:  # set
+            category_budgets.set_limit(state["user_id"], category, parsed["limit_amount"])
+            state["response"] = f"Budget set: {category} — ₱{parsed['limit_amount']:.2f}/month"
+    except category_budgets.CategoryBudgetError as exc:
+        state["mood"] = "oops"
+        state["response"] = exc.detail
+        return state
 
     state["budget_action"] = action
     state["category"] = category
@@ -638,22 +552,28 @@ def edit_transaction_node(state: AgentState) -> AgentState:
 
 
 def confirm_edit_node(state: AgentState) -> AgentState:
-    from db.models import update_transaction, delete_transaction
+    from app.services import money_movement
+
     edit = state.get("pending_edit")
     if not edit:
         state["response"] = "There's no pending edit to confirm."
         return state
-    if edit.get("action") == "delete":
-        ok = delete_transaction(edit["transaction_id"], user_id=state["user_id"])
-        state["response"] = "Deleted!" if ok else "I couldn't find that transaction anymore."
-    else:
-        ok = update_transaction(
-            edit["transaction_id"],
-            user_id=state["user_id"],
-            amount=edit["new_amount"],
-            category=edit["new_category"],
-        )
-        state["response"] = "Updated!" if ok else "I couldn't find that transaction anymore."
+    try:
+        if edit.get("action") == "delete":
+            ok = money_movement.delete_record(state["user_id"], edit["transaction_id"])
+            state["response"] = "Deleted!" if ok else "I couldn't find that transaction anymore."
+        else:
+            money_movement.update_record(
+                state["user_id"],
+                edit["transaction_id"],
+                amount=edit.get("new_amount"),
+                category=edit.get("new_category"),
+            )
+            ok = True
+            state["response"] = "Updated!"
+    except money_movement.MoneyMovementError as exc:
+        ok = False
+        state["response"] = exc.detail if exc.status_code != 404 else "I couldn't find that transaction anymore."
     state["mood"] = "happy" if ok else "oops"
     state["pending_edit"] = None
     return state

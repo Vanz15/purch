@@ -160,28 +160,20 @@ def test_run_agent_uses_router_once_and_executes_budget_params(monkeypatch):
     route_calls = []
     set_calls = []
 
-    def fake_route(message, history=None):
+    def fake_plan(uid, message, history=None):
         route_calls.append((message, history))
-        return _budget_route()
+        route = _budget_route()
+        return route, route["actions"]
 
-    monkeypatch.setattr(graph, "route_message", fake_route)
-    monkeypatch.setattr(
-        graph,
-        "fast_actions",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("keyword fast path must not decide when router works")),
-    )
-    monkeypatch.setattr(
-        graph,
-        "decompose_message",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("old decompose must not run when router works")),
-    )
+    monkeypatch.setattr(graph, "plan_turn", fake_plan)
+    from app.services import category_budgets
+
     monkeypatch.setattr(nodes, "resolve_category", lambda uid, hint: hint)
     monkeypatch.setattr(
-        db_models,
-        "set_budget",
-        lambda uid, cat, amount, period="monthly": set_calls.append((cat, float(amount))),
+        category_budgets,
+        "set_limit",
+        lambda uid, cat, amount, period="monthly": set_calls.append((cat, float(amount))) or cat,
     )
-    monkeypatch.setattr(nodes, "_sync_profile_category_limit", lambda *a, **k: None)
     monkeypatch.setattr(db_models, "log_interaction", lambda **kwargs: None)
 
     out = graph.run_agent("alice", TRIM_MESSAGE, CREDIT_HISTORY)
@@ -201,16 +193,19 @@ def test_run_agent_returns_clarification_without_running_handlers(monkeypatch):
 
     monkeypatch.setattr(
         graph,
-        "route_message",
-        lambda message, history=None: {
-            "language": "english",
-            "actions": [],
-            "needs_personal_data": False,
-            "search_queries": [],
-            "needs_clarification": True,
-            "clarification_question": "Which budget category should I delete?",
-            "fallback": False,
-        },
+        "plan_turn",
+        lambda uid, message, history=None: (
+            {
+                "language": "english",
+                "actions": [],
+                "needs_personal_data": False,
+                "search_queries": [],
+                "needs_clarification": True,
+                "clarification_question": "Which budget category should I delete?",
+                "fallback": False,
+            },
+            [{"action_type": "clarify", "raw_segment": "Which budget category should I delete?"}],
+        ),
     )
     monkeypatch.setattr(
         nodes,
@@ -235,12 +230,10 @@ def test_run_agent_falls_back_to_legacy_when_router_call_fails(monkeypatch):
         seen["plan"] = state.get("plan")
         return {"response": "legacy ok", "mood": "curious"}
 
-    monkeypatch.setattr(graph, "route_message", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("llm down")))
-    monkeypatch.setattr(graph, "fast_actions", lambda uid, message: [{"action_type": "chat", "raw_segment": "hi"}])
     monkeypatch.setattr(
         graph,
-        "decompose_message",
-        lambda *a, **k: (_ for _ in ()).throw(AssertionError("fast path fallback should handle hi")),
+        "plan_turn",
+        lambda uid, message, history=None: (None, [{"action_type": "chat", "raw_segment": "hi"}]),
     )
     monkeypatch.setitem(graph.ACTION_HANDLERS, "chat", fake_chat)
     monkeypatch.setattr(db_models, "log_interaction", lambda **kwargs: None)

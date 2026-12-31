@@ -12,13 +12,15 @@ import { Category, CategoryKind, KIND_LABEL, KINDS, Profile, kindOf, normalizePr
 import { cardColors } from "@/components/WalletCardStack";
 import { useOnline } from "@/lib/useOnline";
 import {
-  flushOfflineQueue,
+  getOfflineStatus,
   localTimestamp,
+  mergePendingTransactions,
   nextTempTransactionId,
   queueOfflineCreate,
-  readOfflineQueue,
   readOfflineSnapshot,
   removeQueuedByTempId,
+  subscribeOffline,
+  syncOfflineNow,
   writeOfflineSnapshot,
   type QueuedTxBody,
 } from "@/lib/offline";
@@ -209,8 +211,7 @@ export default function LogPage() {
     const [t, w] = await Promise.all([api.transactions.list({ limit: 200 }), api.wallets.list(false)]);
     const serverList = (t.transactions || []) as TransactionRow[];
     // Keep any still-pending offline entries on top until the queue drains.
-    const pending = readOfflineQueue(userId).map((q) => q.tempTx);
-    const merged = [...pending, ...serverList];
+    const merged = mergePendingTransactions(userId, serverList);
     const walletList = (w.wallets || []) as WalletRow[];
     setTxs(merged);
     setWallets(walletList);
@@ -300,18 +301,11 @@ export default function LogPage() {
         startAdd(p.categories || []);
       }
       setLoading(false);
-      // Background: replay offline queue (if any), then load fresh entries.
+      // Background: load fresh entries; lib/offline owns any queue replay.
       (async () => {
-        let flushRes = null;
-        if (readOfflineQueue(userId).length > 0) {
-          flushRes = await flushOfflineQueue(userId);
-        }
-        if (flushRes && flushRes.remaining > 0) {
-          setSyncError(flushRes.lastError || "Pending entry not synced yet.");
-        } else {
-          setSyncError("");
-        }
         await refresh();
+        const status = getOfflineStatus(userId);
+        setSyncError(status.remaining > 0 ? status.lastError || "Pending entry not synced yet." : "");
       })()
         .then(() => {
           setError((cur) => (/internet connection|can't reach/i.test(cur) ? "" : cur));
@@ -362,47 +356,33 @@ export default function LogPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth.ready, loading, cats]);
 
-  // Offline → online only: replay the queue + refresh quietly (no skeleton).
+  // Subscribe to the offline module's lifecycle; no DOM event bridge.
   useEffect(() => {
-    const onSync = () => {
-      setSyncError("");
-      if (navigator.onLine) refresh().catch(() => {});
-    };
-    const onSyncStatus = (e: Event) => {
-      const detail = (e as CustomEvent<{ remaining?: number; lastError?: string }>).detail || {};
-      if ((detail.remaining || 0) > 0) {
-        setSyncError(detail.lastError || "Pending entry not synced yet.");
-      } else {
-        setSyncError("");
-      }
-    };
-    const onBackOnline = () => {
-      if (typeof navigator === "undefined" || !navigator.onLine) return;
-      if (!profile) {
-        void load();
+    if (!auth.ready || !userId) return;
+    let lastSynced = getOfflineStatus(userId).synced;
+    const unsubscribe = subscribeOffline(userId, (status) => {
+      if (status.syncing) {
+        setSyncing(true);
         return;
       }
-      void (async () => {
-        try {
-          let flushRes = null;
-          if (readOfflineQueue(userId).length > 0) flushRes = await flushOfflineQueue(userId);
-          setSyncError(flushRes && flushRes.remaining > 0 ? flushRes.lastError || "Pending entry not synced yet." : "");
-          await refresh();
-          setError("");
-        } catch (e: any) {
-          setError(friendlyApiError(e, "Could not refresh your log."));
-        }
-      })();
+      setSyncing(false);
+      setSyncError(status.remaining > 0 ? status.lastError || "Pending entry not synced yet." : "");
+      if (status.synced > lastSynced) {
+        lastSynced = status.synced;
+        if (typeof navigator === "undefined" || navigator.onLine) refresh().catch(() => {});
+      }
+    });
+    const onBackOnline = () => {
+      if (typeof navigator === "undefined" || !navigator.onLine) return;
+      if (!profile) void load();
+      else refresh().catch((e: any) => setError(friendlyApiError(e, "Could not refresh your log.")));
     };
-    window.addEventListener("purch:offline-sync", onSync);
-    window.addEventListener("purch:offline-sync-status", onSyncStatus);
     window.addEventListener("online", onBackOnline);
     return () => {
-      window.removeEventListener("purch:offline-sync", onSync);
-      window.removeEventListener("purch:offline-sync-status", onSyncStatus);
+      unsubscribe();
       window.removeEventListener("online", onBackOnline);
     };
-  }, [load, profile, refresh, userId]);
+  }, [auth.ready, load, profile, refresh, userId]);
 
   function openAdd() {
     startAdd(cats);
@@ -731,7 +711,7 @@ export default function LogPage() {
     setSyncing(true);
     setSyncError("");
     try {
-      const res = await flushOfflineQueue(userId);
+      const res = await syncOfflineNow(userId);
       await refresh();
       if (res.remaining > 0) {
         setSyncError(res.lastError || "Still pending. Check your connection and try again.");

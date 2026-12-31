@@ -345,3 +345,101 @@ export function analyzeProfile(p: Profile): Analysis {
   return { income, spending, dues, outflow, surplus, savingsRate, efTarget, efGap, efPct, efMonths,
     fiTarget, fiProjected, fiYears, fiVerdict, priority, rules };
 }
+
+export interface LimitAlert {
+  name: string;
+  limit: number;
+  spent: number;
+  pct: number;
+}
+
+export interface PlanMath {
+  a: Analysis;
+  spent: number;
+  plan: number;
+  left: number;
+  pct: number;
+  byKind: { need: number; want: number; giving: number };
+  recent: any[];
+  nextDue: Commitment | undefined;
+  note: string;
+  monthLabel: string;
+  dues: number;
+  limitAlerts: LimitAlert[];
+}
+
+/** Single owner for Home and Plan budget, dues, limit-alert and priority math. */
+export function planMath(profile: Profile, analytics: any): PlanMath {
+  const a = analyzeProfile(profile);
+  const byKind = { need: 0, want: 0, giving: 0 };
+  const spentBy = new Map<string, number>();
+  for (const c of analytics?.categories || []) {
+    const total = Number(c.total || 0);
+    byKind[kindOf(profile, c.category) || "want"] += total;
+    spentBy.set(String(c.category || "").trim().toLowerCase(), total);
+  }
+  const spent = Number(analytics?.kpi?.total || 0);
+  const plan = planTotal(profile);
+  const left = plan - spent;
+  const pct = plan > 0 ? Math.min(100, (spent / plan) * 100) : 0;
+  const nextDue = [...(profile.commitments || [])].sort((x, y) => x.due_day - y.due_day)[0];
+  let note = a.priority;
+  if (plan > 0 && spent > plan) note = `You are ${peso(spent - plan)} over your ${peso(plan)} plan this month. Ease off wants until the month closes.`;
+  const limitAlerts = (profile.categories || [])
+    .filter((c) => Number(c.monthly_limit) > 0)
+    .map((c) => {
+      const limit = Number(c.monthly_limit) || 0;
+      const spentCat = spentBy.get(c.name.trim().toLowerCase()) ?? 0;
+      return { name: c.name, limit, spent: spentCat, pct: limit > 0 ? spentCat / limit : 0 };
+    })
+    .filter((row) => row.pct >= 0.8)
+    .sort((x, y) => y.pct - x.pct);
+  return {
+    a, spent, plan, left, pct, byKind, recent: analytics?.recent || [], nextDue, note,
+    monthLabel: analytics?.month_label || "This month", dues: a.dues, limitAlerts,
+  };
+}
+
+export function categoryLimitStatus(limitInput: unknown, spentInput: unknown) {
+  const limit = num(limitInput);
+  const spent = num(spentInput);
+  const left = limit - spent;
+  const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
+  const barColor = limit <= 0 ? "#c7c7d1" : pct >= 100 ? "#dc2626" : pct >= 80 ? "#d97706" : "#7c6edc";
+  return { limit, spent, left, pct, barColor };
+}
+
+export interface WorthSummary {
+  count: number;
+  cashAndSavings: number;
+  owedToYou: number;
+  assets: number;
+  debts: number;
+  netWorth: number;
+  assetShare: number;
+  debtShare: number;
+}
+
+/** Single owner for net-worth math in Home and Wallets. */
+export function walletWorth(wallets: { balance?: unknown; wallet_type?: string; is_archived?: boolean }[]): WorthSummary {
+  const active = (wallets || []).filter((w) => !w.is_archived);
+  const isDebt = (t: string) => t === "Debt" || t === "Loan";
+  const sum = (pred: (w: { wallet_type?: string }) => boolean) =>
+    active.filter(pred).reduce((s, w) => s + num(w.balance), 0);
+  const debts = sum((w) => isDebt(String(w.wallet_type || "")));
+  const owedToYou = sum((w) => w.wallet_type === "Lent");
+  const cashAndSavings = sum((w) => !isDebt(String(w.wallet_type || "")) && w.wallet_type !== "Lent");
+  const assets = cashAndSavings + owedToYou;
+  const netWorth = assets - debts;
+  const total = assets + debts;
+  return {
+    count: active.length,
+    cashAndSavings,
+    owedToYou,
+    assets,
+    debts,
+    netWorth,
+    assetShare: total > 0 ? (assets / total) * 100 : 0,
+    debtShare: total > 0 ? (debts / total) * 100 : 0,
+  };
+}

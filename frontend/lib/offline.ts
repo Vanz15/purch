@@ -40,8 +40,55 @@ export interface FlushResult {
   lastError?: string;
 }
 
+export interface OfflineSyncStatus {
+  syncing: boolean;
+  pending: number;
+  synced: number;
+  remaining: number;
+  lastError?: string;
+  updatedAt: number;
+}
+
 const SNAP_PREFIX = "purch:offline:snapshot:v1:";
 const QUEUE_PREFIX = "purch:offline:queue:v1:";
+const statusByUid = new Map<string, OfflineSyncStatus>();
+const statusListeners = new Map<string, Set<(status: OfflineSyncStatus) => void>>();
+const activeSyncStops = new Map<string, () => void>();
+
+function emitStatus(uid: string, patch: Partial<OfflineSyncStatus>) {
+  if (!uid) return;
+  const current = statusByUid.get(uid) || { syncing: false, pending: 0, synced: 0, remaining: 0, updatedAt: 0 };
+  const next = { ...current, ...patch, updatedAt: Date.now() };
+  statusByUid.set(uid, next);
+  for (const listener of statusListeners.get(uid) || []) listener(next);
+}
+
+export function getOfflineStatus(uid: string): OfflineSyncStatus {
+  const current = statusByUid.get(uid);
+  if (current) return current;
+  const pending = readOfflineQueue(uid).length;
+  return { syncing: false, pending, synced: 0, remaining: pending, updatedAt: 0 };
+}
+
+export function subscribeOffline(uid: string, listener: (status: OfflineSyncStatus) => void): () => void {
+  if (!uid) return () => {};
+  let set = statusListeners.get(uid);
+  if (!set) {
+    set = new Set();
+    statusListeners.set(uid, set);
+  }
+  set.add(listener);
+  listener(getOfflineStatus(uid));
+  return () => {
+    set?.delete(listener);
+    if (set && set.size === 0) statusListeners.delete(uid);
+  };
+}
+
+/** Pending rows merged ahead of server rows for Log's optimistic view. */
+export function mergePendingTransactions(uid: string, serverList: TransactionRow[]): TransactionRow[] {
+  return [...readOfflineQueue(uid).map((q) => q.tempTx), ...serverList];
+}
 
 const snapKey = (uid: string) => `${SNAP_PREFIX}${uid}`;
 const queueKey = (uid: string) => `${QUEUE_PREFIX}${uid}`;
@@ -107,20 +154,24 @@ export function queueOfflineCreate(uid: string, body: QueuedTxBody, tempTx: Tran
     body,
     tempTx,
   };
-  writeOfflineQueue(uid, [...readOfflineQueue(uid), item]);
+  const queue = [...readOfflineQueue(uid), item];
+  writeOfflineQueue(uid, queue);
   const snap = readOfflineSnapshot(uid) || {};
   writeOfflineSnapshot(uid, { transactions: [tempTx, ...(snap.transactions || [])] });
+  emitStatus(uid, { pending: queue.length, remaining: queue.length });
   return item;
 }
 
 /** Remove one queued entry (e.g. user discards a pending row before sync). */
 export function removeQueuedByTempId(uid: string, tempId: number): void {
   if (!uid) return;
-  writeOfflineQueue(uid, readOfflineQueue(uid).filter((q) => q.tempId !== tempId));
+  const queue = readOfflineQueue(uid).filter((q) => q.tempId !== tempId);
+  writeOfflineQueue(uid, queue);
   const snap = readOfflineSnapshot(uid);
   if (snap) {
     writeOfflineSnapshot(uid, { transactions: (snap.transactions || []).filter((t) => t.transaction_id !== tempId) });
   }
+  emitStatus(uid, { pending: queue.length, remaining: queue.length, lastError: undefined });
 }
 
 /**
@@ -154,6 +205,7 @@ export function flushOfflineQueue(uid: string): Promise<FlushResult> {
   }
   const inFlight = flushing.get(uid);
   if (inFlight) return inFlight;
+  emitStatus(uid, { syncing: true, pending: readOfflineQueue(uid).length });
   const job = (async (): Promise<FlushResult> => {
     let queue = readOfflineQueue(uid);
     if (queue.length === 0) return { synced: 0, remaining: 0 };
@@ -183,5 +235,53 @@ export function flushOfflineQueue(uid: string): Promise<FlushResult> {
     flushing.delete(uid);
   });
   flushing.set(uid, job);
-  return job;
+  return job.then((res) => {
+    const prev = getOfflineStatus(uid);
+    emitStatus(uid, {
+      syncing: false,
+      pending: res.remaining,
+      remaining: res.remaining,
+      synced: prev.synced + res.synced,
+      lastError: res.lastError,
+    });
+    return res;
+  });
+}
+
+/** Explicit retry from Log; still goes through the one offline module. */
+export function syncOfflineNow(uid: string): Promise<FlushResult> {
+  return flushOfflineQueue(uid);
+}
+
+/** Start the one background sync loop for a signed-in account. */
+export function startOfflineSync(uid: string): () => void {
+  if (!uid) return () => {};
+  const existing = activeSyncStops.get(uid);
+  if (existing) return existing;
+  let alive = true;
+  const run = () => {
+    if (!alive || typeof navigator === "undefined" || navigator.onLine === false) return;
+    if (readOfflineQueue(uid).length === 0) return;
+    void flushOfflineQueue(uid);
+  };
+  const onVisible = () => {
+    if (document.visibilityState === "visible") run();
+  };
+  run();
+  const timer = window.setInterval(run, 5000);
+  window.addEventListener("online", run);
+  window.addEventListener("focus", run);
+  window.addEventListener("pageshow", run);
+  document.addEventListener("visibilitychange", onVisible);
+  const stop = () => {
+    alive = false;
+    window.clearInterval(timer);
+    window.removeEventListener("online", run);
+    window.removeEventListener("focus", run);
+    window.removeEventListener("pageshow", run);
+    document.removeEventListener("visibilitychange", onVisible);
+    activeSyncStops.delete(uid);
+  };
+  activeSyncStops.set(uid, stop);
+  return stop;
 }

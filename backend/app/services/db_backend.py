@@ -778,64 +778,7 @@ _PATCHED = False
 
 
 def apply_patch_if_needed() -> bool:
-    """When Postgres is configured, swap the Postgres implementations
-    into `db.models` and `db.connection` module namespaces.
+    """Backward-compatible alias: select the adapter instead of patching modules."""
+    from app.services.persistence import select_backend
 
-    Must be called BEFORE any consumer (`agent.nodes`, etc.) does
-    `from db.models import <name>` — otherwise those consumers will
-    have captured the SQLite implementations at import time and the
-    patch won't reach them.
-
-    Returns True if the patch was applied, False otherwise.
-    """
-    global _PATCHED
-    if _PATCHED:
-        return True
-    if not USE_POSTGRES:
-        return False
-
-    try:
-        import db.connection as _conn
-        import db.models as _models
-    except Exception as e:
-        logging.exception(f"db.* modules unavailable — skipping patch: {e}")
-        return False
-
-    # Smoke-test the connection early so we fail loudly here instead of
-    # deep inside an agent event. If the engine can't connect we leave
-    # the SQLite bindings in place.
-    try:
-        engine = get_engine()
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except Exception as e:
-        logging.exception(f"Postgres unreachable — keeping SQLite path: {e}")
-        return False
-
-    # db.connection: init_db becomes a no-op (schema is managed by
-    # Supabase); ensure_user upserts via Postgres.
-    _conn.init_db = pg_init_db  # type: ignore[assignment]
-    _conn.ensure_user = pg_ensure_user  # type: ignore[assignment]
-
-    # db.models: swap in every function agent/llm/shell consumers use.
-    _models.insert_transaction = pg_insert_transaction  # type: ignore[assignment]
-    _models.get_recent_transactions = pg_get_recent_transactions  # type: ignore[assignment]
-    _models.get_user_tone = pg_get_user_tone  # type: ignore[assignment]
-    _models.set_user_tone = pg_set_user_tone  # type: ignore[assignment]
-    _models.query_transactions = pg_query_transactions  # type: ignore[assignment]
-    _models.set_budget = pg_set_budget  # type: ignore[assignment]
-    _models.get_budget = pg_get_budget  # type: ignore[assignment]
-    _models.get_month_spent = pg_get_month_spent  # type: ignore[assignment]
-    _models.get_transaction_by_id = pg_get_transaction_by_id  # type: ignore[assignment]
-    _models.find_best_match_transaction = pg_find_best_match_transaction  # type: ignore[assignment]
-    _models.update_transaction = pg_update_transaction  # type: ignore[assignment]
-    _models.delete_transaction = pg_delete_transaction  # type: ignore[assignment]
-    _models.log_interaction = pg_log_interaction  # type: ignore[assignment]
-    _models.get_all_budgets_and_spending = pg_get_all_budgets_and_spending  # type: ignore[assignment]
-    # to_local_time_str already handles both str and datetime — leave it.
-
-    _PATCHED = True
-    logging.info(
-        "purch.db_backend: Postgres backend active — db.models patched."
-    )
-    return True
+    return select_backend()

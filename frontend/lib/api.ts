@@ -510,6 +510,22 @@ export function peekCache<T = any>(key: string, maxAgeMs = 24 * 60 * 60 * 1000):
   return hit.data as T;
 }
 
+function patchCachedProfileHistory(res: { checkins: string[]; no_spend_days: string[] }) {
+  cacheEpoch += 1;
+  const cached = readCache.get("profile")?.data as ProfileResponse | undefined;
+  if (cached?.profile) {
+    readCache.set("profile", {
+      at: Date.now(),
+      data: {
+        ...cached,
+        profile: { ...cached.profile, checkins: res.checkins, no_spend_days: res.no_spend_days },
+      },
+    });
+  } else {
+    invalidateRead("profile");
+  }
+}
+
 function after<T>(promise: Promise<T>, ...prefixes: string[]): Promise<T> {
   return promise.then((res) => {
     invalidateRead(...prefixes);
@@ -632,18 +648,15 @@ export const api = {
         "/api/profile/no-spend",
         { method: "POST", body: JSON.stringify({ date }) }
       );
-      const cached = readCache.get("profile")?.data as ProfileResponse | undefined;
-      if (cached?.profile) {
-        readCache.set("profile", {
-          at: Date.now(),
-          data: {
-            ...cached,
-            profile: { ...cached.profile, checkins: res.checkins, no_spend_days: res.no_spend_days },
-          },
-        });
-      } else {
-        invalidateRead("profile");
-      }
+      patchCachedProfileHistory(res);
+      return res;
+    },
+    checkinToday: async () => {
+      const res = await retryFetch<{ ok: boolean; date: string; checkins: string[]; no_spend_days: string[]; changed: boolean }>(
+        "/api/profile/checkin",
+        { method: "POST" }
+      );
+      patchCachedProfileHistory(res);
       return res;
     },
   },

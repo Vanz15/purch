@@ -436,3 +436,17 @@
 - Install section cards now always stack vertically: Android first, iPhone/iPad below; step grids capped in width on desktop.
 - Rewrote the six "What Purch does today" feature descriptions: removed em dashes, clipped tails, forced triads, and sales phrasing; kept concrete features.
 - Frontend build passes; backend unchanged v039; SW purch-v20.
+
+## 2026-12-31 — 055 Architecture deepening: single owners for budgets, money movement, profile state, turn planning, persistence, check-ins, offline sync, plan math (v040 / SW v21)
+
+- Category budgets: app/services/category_budgets.py owns set/zero/delete, income-cap validation, profile category mirror and table sync. budgets routes, profile save and chat budget node call it.
+- Money movement: app/services/money_movement.py owns record single/transfer/split, update and delete with wallet effects; manual transactions routes and chat log/edit/delete use it.
+- Profile state: app/services/profile_store.py owns reads, atomic mutations, history protection on PUT, transaction check-in, save + budget mirror. New POST /api/profile/checkin. No-Spend uses profile_store.mutate_profile.
+- Turn planning: agent/router.py owns action/language vocab, routing, plan_turn fallback; graph calls one plan_turn; planner delegates to router; no duplicate planner prompt.
+- Persistence: app/services/persistence.py selects Postgres/SQLite once; db/models.py is a stable facade; sqlite_adapter.py holds SQLite implementation; bootstrap no longer mutates module namespaces.
+- Calendar: app/services/local_calendar.py owns local now/day/month bounds and No-Spend cutoff; no_spend, push reminders, time_utils delegate to it.
+- Frontend check-ins: lib/checkin.ts owns date keys, streak/grace, 8 PM No-Spend state, auto check-in and confirm writes; Home uses deriveActivityState and planMath; Log/Chat use autoCheckInToday via endpoint.
+- Offline: lib/offline.ts owns queue, snapshot, flush, status subscriptions and background sync start; OfflineSync is a thin starter; Log subscribes instead of DOM events/direct queue replay.
+- Plan math: lib/profile.ts adds planMath, walletWorth, categoryLimitStatus; Home/Plan/Wallets use them; Home dues now uses same dues definition as cash flow.
+- Removed orphan UI modules (BudgetStatusCard, ChatSidebar, MonthlySpendingCard, TransactionHistoryCard, WalletStrip, streak-chain, receipt, guest).
+- Tests: 190 passed, 32 skipped; frontend build passes. Backend v040, SW purch-v21.

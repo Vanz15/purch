@@ -2,20 +2,9 @@ import json
 import logging
 
 from llm.groq_client import get_client, THINKING_MODEL
+from agent.router import ACTION_TYPES
 
 logger = logging.getLogger("purch.decompose")
-
-ACTION_TYPES = [
-    "log_transaction",   # purchase, given, received, lent, borrowed
-    "wallet_action",     # create/rename/set balance/empty/add/take/transfer
-    "query_transactions",
-    "set_budget",
-    "zero_budget",
-    "delete_budget",
-    "edit_transaction",
-    "advice",            # should I buy / can I afford / money advice
-    "chat",              # greeting / small talk / no financial action
-]
 
 DECOMPOSE_TOOL = {
     "type": "function",

@@ -372,6 +372,21 @@ async def mark_no_spend(body: NoSpendRequest, user_id: str = Depends(get_current
         raise HTTPException(status_code=503, detail="Could not update No-Spend Day right now.")
 
 
+@router.post("/checkin")
+async def mark_transaction_checkin(user_id: str = Depends(get_current_user_id)):
+    if not backend.is_postgres():
+        raise HTTPException(status_code=503, detail="Profile storage is unavailable right now.")
+    from app.services.profile_store import record_transaction_checkin
+
+    try:
+        return record_transaction_checkin(user_id)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Profile not found.")
+    except Exception as exc:
+        logger.exception(f"check-in update failed: {exc}")
+        raise HTTPException(status_code=503, detail="Could not update check-in right now.")
+
+
 @router.put("")
 async def save_profile(body: ProfileSave, user_id: str = Depends(get_current_user_id)):
     if not backend.is_postgres():
@@ -380,55 +395,10 @@ async def save_profile(body: ProfileSave, user_id: str = Depends(get_current_use
         clean = clean_profile(body.data)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    set_flag = body.onboarding_complete is not None
-    flag = bool(body.onboarding_complete)
+    from app.services.profile_store import save_profile as save_profile_data
+
     try:
-        with get_engine().begin() as conn:
-            row = conn.execute(
-                text(
-                    "INSERT INTO user_profiles (user_id, data, onboarding_complete) "
-                    "VALUES (:uid, CAST(:data AS jsonb), :flag) "
-                    "ON CONFLICT (user_id) DO UPDATE SET "
-                    "data = EXCLUDED.data, "
-                    "onboarding_complete = CASE WHEN CAST(:set_flag AS boolean) THEN EXCLUDED.onboarding_complete "
-                    "ELSE user_profiles.onboarding_complete END, "
-                    "updated_at = now() "
-                    "RETURNING onboarding_complete"
-                ),
-                {"uid": user_id, "data": json.dumps(clean), "flag": flag, "set_flag": set_flag},
-            ).first()
-            # Keep the budgets table in lockstep with monthly categories so
-            # manual Log categories and budget alerts use the same limits.
-            cat_names = {c["name"] for c in clean["categories"]}
-            existing_budgets = conn.execute(
-                text("SELECT id, category FROM budgets WHERE user_id = :uid AND period = 'monthly'"),
-                {"uid": user_id},
-            ).all()
-            for bid, bcat in existing_budgets:
-                if str(bcat) not in cat_names:
-                    conn.execute(
-                        text("DELETE FROM budgets WHERE id = :id AND user_id = :uid"),
-                        {"id": int(bid), "uid": user_id},
-                    )
-            for cat in clean["categories"]:
-                limit = float(cat["monthly_limit"] or 0)
-                if limit > 0:
-                    conn.execute(
-                        text(
-                            "INSERT INTO budgets (user_id, category, limit_amount, period) "
-                            "VALUES (:uid, :cat, :amt, 'monthly') "
-                            "ON CONFLICT (user_id, category, period) "
-                            "DO UPDATE SET limit_amount = EXCLUDED.limit_amount"
-                        ),
-                        {"uid": user_id, "cat": cat["name"], "amt": limit},
-                    )
-                else:
-                    conn.execute(
-                        text(
-                            "DELETE FROM budgets WHERE user_id = :uid AND category = :cat AND period = 'monthly'"
-                        ),
-                        {"uid": user_id, "cat": cat["name"]},
-                    )
+        onboarding = save_profile_data(user_id, clean, body.onboarding_complete)
     except Exception as exc:
         raise _storage_error(exc)
-    return {"ok": True, "onboarding_complete": bool(row[0]) if row else flag}
+    return {"ok": True, "onboarding_complete": onboarding}

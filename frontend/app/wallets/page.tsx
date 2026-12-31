@@ -6,7 +6,7 @@ import { api, WalletRow, peekCache } from "@/lib/api";
 import { useAuthGuard } from "@/lib/useAuth";
 import { PageShell } from "@/lib/ui";
 import { PageSkeleton } from "@/components/PageSkeleton";
-import { num, peso } from "@/lib/profile";
+import { num, peso, walletWorth } from "@/lib/profile";
 import { WalletCardStack, WALLET_PALETTE, cardColors, inkFor, type StackCard } from "@/components/WalletCardStack";
 
 const TYPES: { value: string; label: string }[] = [
@@ -19,7 +19,7 @@ const TYPES: { value: string; label: string }[] = [
   { value: "Other", label: "Other" },
 ];
 const TYPE_LABEL: Record<string, string> = Object.fromEntries(TYPES.map((t) => [t.value, t.label]));
-const DEBT_TYPES = ["Debt", "Loan"];
+
 
 const CLEAN_ERR = (e: any) => String(e?.message || "Something went wrong.").replace(/^API \/api\/wallets[^:]*: \d+:\s*/, "");
 
@@ -80,9 +80,7 @@ export default function WalletsPage() {
 
   const active = useMemo(() => wallets.filter((w) => !w.is_archived), [wallets]);
   const archived = useMemo(() => wallets.filter((w) => w.is_archived), [wallets]);
-  const assets = active.filter((w) => !DEBT_TYPES.includes(w.wallet_type)).reduce((s, w) => s + num(w.balance), 0);
-  const debts = active.filter((w) => DEBT_TYPES.includes(w.wallet_type)).reduce((s, w) => s + num(w.balance), 0);
-  const netWorth = assets - debts;
+  const { assets, debts, netWorth } = walletWorth(active);
   const selected = active.find((w) => w.id === selectedId) ?? active[0] ?? null;
   const stackCards: StackCard[] = active.map((w, i) => {
     const c = cardColors(i, w.color);

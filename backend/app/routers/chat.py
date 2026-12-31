@@ -599,19 +599,27 @@ async def send_message(
             edit = ctx.pending_edit
             if edit and prompt.strip().lower() in ("yes", "y", "confirm", "yep", "sure"):
                 try:
+                    from app.services import money_movement
+
                     tx_id = int(edit.get("transaction_id", 0))
                     if edit.get("action") == "delete":
-                        ok = backend.delete_transaction(tx_id, user_id=user_id)
+                        ok = money_movement.delete_record(user_id, tx_id)
                         _invalidate_analytics_cache(user_id)
                         ctx.pending_edit = None
                         edit_reply = ("Deleted." if ok else "I couldn't find that transaction anymore.", "", False)
                     else:
-                        ok = backend.update_transaction(
-                            tx_id,
-                            user_id=user_id,
-                            amount=float(edit["new_amount"]) if edit.get("new_amount") else None,
-                            category=str(edit["new_category"]) if edit.get("new_category") else None,
-                        )
+                        try:
+                            money_movement.update_record(
+                                user_id,
+                                tx_id,
+                                amount=float(edit["new_amount"]) if edit.get("new_amount") else None,
+                                category=str(edit["new_category"]) if edit.get("new_category") else None,
+                            )
+                            ok = True
+                        except money_movement.MoneyMovementError as mm_exc:
+                            if mm_exc.status_code != 404:
+                                raise
+                            ok = False
                         _invalidate_analytics_cache(user_id)
                         ctx.pending_edit = None
                         edit_reply = ("Updated!" if ok else "I couldn't find that transaction anymore.", "", False)

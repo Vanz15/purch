@@ -39,32 +39,34 @@ class _FakeClient:
 
 def test_planner_understands_tagalog_inflation_query_without_keywords(monkeypatch):
     import agent.planner as planner
+    import agent.router as router
 
     fake = _FakeClient({
         "language": "filipino",
         "needs_personal_data": False,
         "search_queries": ["Philippines inflation rate today"],
     })
-    monkeypatch.setattr(planner, "get_client", lambda: fake)
+    monkeypatch.setattr(router, "get_client", lambda: fake)
     plan = planner.plan_turn("Magkano ang inflation ngayon sa Pilipinas?")
     assert plan["language"] == "filipino"
     assert plan["needs_personal_data"] is False
     assert plan["search_queries"] == ["Philippines inflation rate today"]
     assert plan["fallback"] is False
     call = fake.completions.calls[0]
-    assert call["tools"] == [planner.PLAN_TOOL]
-    assert call["tool_choice"]["function"]["name"] == "plan_response"
+    assert call["tools"] == [router.ROUTE_TOOL]
+    assert call["tool_choice"]["function"]["name"] == "route_message"
 
 
 def test_planner_taglish_advice_needs_personal_data_and_live_search(monkeypatch):
     import agent.planner as planner
+    import agent.router as router
 
     fake = _FakeClient({
         "language": "taglish",
         "needs_personal_data": True,
         "search_queries": ["bitcoin price today", "bitcoin market outlook"],
     })
-    monkeypatch.setattr(planner, "get_client", lambda: fake)
+    monkeypatch.setattr(router, "get_client", lambda: fake)
     plan = planner.plan_turn("Ok ba mag-invest sa bitcoin ngayon?")
     assert plan["language"] == "taglish"
     assert plan["needs_personal_data"] is True
@@ -73,13 +75,14 @@ def test_planner_taglish_advice_needs_personal_data_and_live_search(monkeypatch)
 
 def test_planner_coerces_limits_and_filters_bad_values(monkeypatch):
     import agent.planner as planner
+    import agent.router as router
 
     fake = _FakeClient({
         "language": "klingon",
         "needs_personal_data": "yes",
         "search_queries": ["  bitcoin   price  ", "", "inflation PH", "third query", 123],
     })
-    monkeypatch.setattr(planner, "get_client", lambda: fake)
+    monkeypatch.setattr(router, "get_client", lambda: fake)
     plan = planner.plan_turn("anything")
     assert plan["language"] == "english"
     assert plan["needs_personal_data"] is True
@@ -88,19 +91,21 @@ def test_planner_coerces_limits_and_filters_bad_values(monkeypatch):
 
 def test_planner_scrubs_email_and_phone_from_search_queries(monkeypatch):
     import agent.planner as planner
+    import agent.router as router
 
     fake = _FakeClient({
         "language": "english",
         "needs_personal_data": False,
         "search_queries": ["contact me at aivann@example.com or +63 917 123 4567 bitcoin price"],
     })
-    monkeypatch.setattr(planner, "get_client", lambda: fake)
+    monkeypatch.setattr(router, "get_client", lambda: fake)
     plan = planner.plan_turn("bitcoin price")
     assert plan["search_queries"] == ["contact me at or bitcoin price"]
 
 
 def test_planner_rejects_missing_tool_call(monkeypatch):
     import agent.planner as planner
+    import agent.router as router
 
     class _NoToolClient:
         def __init__(self):
@@ -112,7 +117,7 @@ def test_planner_rejects_missing_tool_call(monkeypatch):
                 )
             )
 
-    monkeypatch.setattr(planner, "get_client", lambda: _NoToolClient())
+    monkeypatch.setattr(router, "get_client", lambda: _NoToolClient())
     with pytest.raises(RuntimeError):
         planner.plan_turn("hello")
 

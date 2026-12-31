@@ -11,7 +11,7 @@ import { RatioBalancer, type RatioSegment } from "@/components/hairline/ratio-ba
 import {
   Category, CategoryKind, Commitment, CommitmentKind, COMMITMENT_KINDS, COMMITMENT_KIND_LABEL,
   HIGH_RISK_INVESTMENTS, INVESTMENT_OPTIONS, IncomeSource, KINDS, KIND_LABEL, Profile, analyzeProfile,
-  incomeTotal, normalizeProfile, num, peso, planCapError, planTotal, withIncomeSources,
+  categoryLimitStatus, incomeTotal, normalizeProfile, num, peso, planCapError, planTotal, withIncomeSources,
 } from "@/lib/profile";
 
 const WHAT_IF_SEGMENTS: RatioSegment[] = [
@@ -315,11 +315,8 @@ export default function PlanPage() {
           </p>
           <div className="m-card px-2">
             {profile.categories.map((c, i) => {
-              const limit = num(c.monthly_limit);
-              const spent = num(spentByCat[c.name] ?? spentByCat[Object.keys(spentByCat).find((k) => k.toLowerCase() === c.name.toLowerCase()) || ""] ?? 0);
-              const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;
-              const left = limit - spent;
-              const barColor = limit <= 0 ? "#c7c7d1" : pct >= 100 ? "#dc2626" : pct >= 80 ? "#d97706" : "#7c6edc";
+              const spentRaw = spentByCat[c.name] ?? spentByCat[Object.keys(spentByCat).find((k) => k.toLowerCase() === c.name.toLowerCase()) || ""] ?? 0;
+              const { limit, spent, left, pct, barColor } = categoryLimitStatus(c.monthly_limit, spentRaw);
               return (
                 <div key={`${c.name}-${i}`} className="border-b border-black/5 px-2 py-3 last:border-0">
                   <div className="flex items-center gap-2">
