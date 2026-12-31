@@ -4,14 +4,18 @@ from __future__ import annotations
 
 MAX_HISTORY_TURNS = 10
 MAX_TURN_CHARS = 260
+MAX_HISTORY_TOTAL_CHARS = 1400
 
 
 def format_history(history: list[dict] | None, max_turns: int = MAX_HISTORY_TURNS) -> str:
     """Return a compact, bounded transcript of recent chat turns."""
     if not history:
         return ""
-    lines: list[str] = []
-    for turn in history[-max_turns:]:
+    # Keep the most recent lines that fit the budget, then restore oldest-first order.
+    # This keeps the current message (appended later) and live web results from being cut.
+    picked: list[str] = []
+    used = 0
+    for turn in reversed(history[-max_turns:]):
         if not isinstance(turn, dict):
             continue
         role = str(turn.get("role") or "").strip().lower()
@@ -22,8 +26,13 @@ def format_history(history: list[dict] | None, max_turns: int = MAX_HISTORY_TURN
         if not text:
             continue
         speaker = "User" if role in ("user", "human") else "Assistant"
-        lines.append(f"{speaker}: {text}")
-    return "\n".join(lines)
+        line = f"{speaker}: {text}"
+        if picked and used + len(line) + 1 > MAX_HISTORY_TOTAL_CHARS:
+            break
+        picked.append(line)
+        used += len(line) + 1
+    picked.reverse()
+    return "\n".join(picked)
 
 
 def user_content(message: str, history: list[dict] | None = None) -> str:

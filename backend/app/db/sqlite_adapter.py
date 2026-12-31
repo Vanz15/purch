@@ -272,8 +272,16 @@ def find_best_match_transaction(user_id: str, item_hint: str, limit: int = 5):
 
 # ── Interaction log ──────────────────────────────────────────────────
 
-def log_interaction(user_id: str, prompt: str, response: str, intent: str = "chat"):
-    """Log a user-assistant interaction."""
+def log_interaction(
+    user_id: str,
+    prompt: str | None = None,
+    response: str | None = None,
+    intent: str = "chat",
+    raw_message: str | None = None,
+    extracted: dict | None = None,
+):
+    """Log a user-assistant interaction (accepts legacy prompt or current raw_message)."""
+    raw = raw_message if raw_message is not None else (prompt or "")
     engine = _get_engine()
     with engine.begin() as conn:
         conn.execute(
@@ -281,5 +289,5 @@ def log_interaction(user_id: str, prompt: str, response: str, intent: str = "cha
                 "INSERT INTO interaction_log (user_id, prompt, response, intent) "
                 "VALUES (:uid, :prompt, :response, :intent)"
             ),
-            {"uid": user_id, "prompt": prompt, "response": response, "intent": intent},
+            {"uid": user_id, "prompt": raw, "response": response or "", "intent": intent},
         )

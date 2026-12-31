@@ -16,10 +16,13 @@ from typing import Any
 logger = logging.getLogger("purch.chat_store")
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
-MAX_TURNS = 80
+MAX_TURNS = 60
 MAX_LIST = 60
+TRACE_KEEP_TURNS = 3
 _avail: tuple[bool, float] | None = None
 _AVAIL_TTL = 45.0
+_turn_count_cache: dict[int, bool] = {}
+_turn_count_checked: set[int] = set()
 
 
 class ChatStoreUnavailable(RuntimeError):
@@ -46,8 +49,11 @@ _SCHEMA_STATEMENTS = [
     "CREATE TABLE IF NOT EXISTS public.chat_threads ("
     "id text primary key, user_id text not null, title text not null default '', "
     "pinned boolean not null default false, generating boolean not null default false, "
-    "turns jsonb not null default '[]'::jsonb, "
+    "turns jsonb not null default '[]'::jsonb, turn_count integer not null default 0, "
     "created_at timestamptz not null default now(), updated_at timestamptz not null default now())",
+    "ALTER TABLE public.chat_threads ADD COLUMN IF NOT EXISTS turn_count integer NOT NULL DEFAULT 0",
+    "UPDATE public.chat_threads SET turn_count = jsonb_array_length(turns) "
+    "WHERE turn_count = 0 AND jsonb_array_length(turns) > 0",
     "CREATE INDEX IF NOT EXISTS chat_threads_user_updated_idx ON public.chat_threads (user_id, updated_at desc)",
     "ALTER TABLE public.chat_threads ENABLE ROW LEVEL SECURITY",
     'DROP POLICY IF EXISTS "Chat threads: owner full access" ON public.chat_threads',
@@ -95,6 +101,45 @@ def _schema_ok(eng) -> bool:
         return False
 
 
+def _has_turn_count(eng) -> bool:
+    """True when chat_threads.turn_count exists (migration applied)."""
+    key = id(eng)
+    if key in _turn_count_cache:
+        return _turn_count_cache[key]
+    try:
+        from sqlalchemy import inspect
+
+        cols = {str(c.get("name")) for c in inspect(eng).get_columns("chat_threads")}
+        ok = "turn_count" in cols
+    except Exception:
+        ok = False
+    _turn_count_cache[key] = ok
+    return ok
+
+
+def _ensure_turn_count(eng) -> None:
+    """Best-effort one-time column add + backfill for older chat_threads tables."""
+    key = id(eng)
+    if key in _turn_count_checked:
+        return
+    _turn_count_checked.add(key)
+    try:
+        from sqlalchemy import text
+
+        with eng.begin() as conn:
+            conn.execute(text(
+                "ALTER TABLE public.chat_threads ADD COLUMN IF NOT EXISTS "
+                "turn_count integer NOT NULL DEFAULT 0"
+            ))
+            conn.execute(text(
+                "UPDATE public.chat_threads SET turn_count = jsonb_array_length(turns) "
+                "WHERE turn_count = 0 AND jsonb_array_length(turns) > 0"
+            ))
+        _turn_count_cache.pop(key, None)
+    except Exception as exc:
+        logger.warning(f"chat turn_count bootstrap skipped: {exc}")
+
+
 def available() -> bool:
     global _avail
     now = time.time()
@@ -107,15 +152,17 @@ def available() -> bool:
         if not ok:
             ensure_schema(eng)
             ok = _schema_ok(eng)
+        if ok:
+            _ensure_turn_count(eng)
     _avail = (ok, now)
     return ok
 
 
 def latest_thread_messages(user_id: str, max_messages: int = 8) -> list[dict]:
-    """Recent user/assistant messages from the account's latest saved chats
+    """Recent user/assistant messages from the account's latest saved chat
     (used as advisor memory on a fresh device when the request has no history)."""
     try:
-        for meta in list_threads(user_id)[:2]:
+        for meta in list_threads(user_id)[:1]:
             th = get_thread(user_id, meta["id"])
             if not th:
                 continue
@@ -164,14 +211,46 @@ def _loads(value: Any) -> list:
     return []
 
 
+def _compact_turns(turns: Any, keep_traces: int = TRACE_KEEP_TURNS) -> list:
+    """Keep message text for every turn, but drop decorative trace payloads
+    from all but the newest few turns so old threads stay small to load/save."""
+    if not isinstance(turns, list):
+        return []
+    cutoff = max(0, len(turns) - keep_traces)
+    out: list = []
+    for i, turn in enumerate(turns):
+        if i >= cutoff or not isinstance(turn, dict):
+            out.append(turn)
+            continue
+        t = dict(turn)
+        versions = t.get("versions")
+        if isinstance(versions, list):
+            new_versions: list = []
+            for v in versions:
+                if isinstance(v, dict):
+                    vv = dict(v)
+                    ans = vv.get("answer")
+                    if isinstance(ans, dict):
+                        ans = dict(ans)
+                        ans.pop("trace", None)
+                        vv["answer"] = ans
+                    new_versions.append(vv)
+                else:
+                    new_versions.append(v)
+            t["versions"] = new_versions
+        out.append(t)
+    return out
+
+
 def list_threads(user_id: str) -> list[dict]:
     from sqlalchemy import text
 
     eng = _require_engine()
+    count_expr = "turn_count" if _has_turn_count(eng) else "jsonb_array_length(turns)"
     with eng.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT id, title, pinned, generating, jsonb_array_length(turns) AS turn_count, "
+                f"SELECT id, title, pinned, generating, {count_expr} AS turn_count, "
                 "EXTRACT(EPOCH FROM updated_at) AS updated_s "
                 "FROM chat_threads WHERE user_id = :uid ORDER BY updated_at DESC LIMIT :lim"
             ),
@@ -205,12 +284,14 @@ def get_thread(user_id: str, thread_id: str) -> dict | None:
         ).first()
     if row is None:
         return None
+    turns = _compact_turns(_loads(row[4]))
     return {
         "id": str(row[0]),
         "title": str(row[1] or ""),
         "pinned": bool(row[2]),
         "generating": bool(row[3]),
-        "turns": _loads(row[4]),
+        "turns": turns,
+        "turnCount": len(turns),
         "updatedAt": int(float(row[5] or 0) * 1000),
     }
 
@@ -221,27 +302,39 @@ def upsert_thread(
     from sqlalchemy import text
 
     eng = _require_engine()
-    clean_turns = turns[-MAX_TURNS:]
+    clean_turns = _compact_turns(turns[-MAX_TURNS:])
     payload = json.dumps(clean_turns, ensure_ascii=False, separators=(",", ":"))
+    has_count = _has_turn_count(eng)
+    params = {
+        "id": thread_id,
+        "uid": user_id,
+        "title": (title or "")[:120],
+        "pinned": bool(pinned),
+        "gen": bool(generating),
+        "turns": payload,
+        "turn_count": len(clean_turns),
+    }
+    if has_count:
+        insert_sql = (
+            "INSERT INTO chat_threads (id, user_id, title, pinned, generating, turns, turn_count, created_at, updated_at) "
+            "VALUES (:id, :uid, :title, :pinned, :gen, CAST(:turns AS jsonb), :turn_count, now(), now()) "
+            "ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, pinned = EXCLUDED.pinned, "
+            "generating = EXCLUDED.generating, turns = EXCLUDED.turns, "
+            "turn_count = EXCLUDED.turn_count, updated_at = now() "
+            "WHERE chat_threads.user_id = EXCLUDED.user_id "
+            "RETURNING EXTRACT(EPOCH FROM updated_at) AS updated_s"
+        )
+    else:
+        insert_sql = (
+            "INSERT INTO chat_threads (id, user_id, title, pinned, generating, turns, created_at, updated_at) "
+            "VALUES (:id, :uid, :title, :pinned, :gen, CAST(:turns AS jsonb), now(), now()) "
+            "ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, pinned = EXCLUDED.pinned, "
+            "generating = EXCLUDED.generating, turns = EXCLUDED.turns, updated_at = now() "
+            "WHERE chat_threads.user_id = EXCLUDED.user_id "
+            "RETURNING EXTRACT(EPOCH FROM updated_at) AS updated_s"
+        )
     with eng.begin() as conn:
-        row = conn.execute(
-            text(
-                "INSERT INTO chat_threads (id, user_id, title, pinned, generating, turns, created_at, updated_at) "
-                "VALUES (:id, :uid, :title, :pinned, :gen, CAST(:turns AS jsonb), now(), now()) "
-                "ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, pinned = EXCLUDED.pinned, "
-                "generating = EXCLUDED.generating, turns = EXCLUDED.turns, updated_at = now() "
-                "WHERE chat_threads.user_id = EXCLUDED.user_id "
-                "RETURNING EXTRACT(EPOCH FROM updated_at) AS updated_s"
-            ),
-            {
-                "id": thread_id,
-                "uid": user_id,
-                "title": (title or "")[:120],
-                "pinned": bool(pinned),
-                "gen": bool(generating),
-                "turns": payload,
-            },
-        ).first()
+        row = conn.execute(text(insert_sql), params).first()
         if row is None:
             # id exists, owned by a different account
             mine = conn.execute(

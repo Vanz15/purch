@@ -459,3 +459,11 @@
 - profile_card includes exact emergency fund saved/target and monthly take-home, so baseline answers no longer contradict the full snapshot.
 - Advisor prompt adds APP CAPABILITIES: chat can log/query/budget/wallet/advice; chat CANNOT edit EF saved/target, income, paydays, rules, profile settings, or move wallet money into EF; point user to Plan/Onboarding/Settings.
 - Tests: 197 passed, 32 skipped. Backend v041, SW unchanged purch-v21.
+
+## 2026-12-31 — 057 Prompt snapshot survival, chat load speed, full-thread guard (v042 / SW v22)
+
+- Root cause of "assistant does not know me": groq_helper._trim_messages truncated every system prompt to 5200 chars; advisor system prompt prefix was 5236 chars before USER SNAPSHOT, so snapshot + prior action results were cut. Raised system/user caps (16000/12000), user truncation now keeps the end (current message + LIVE WEB RESULTS), format_history has a 1400-char total budget keeping newest lines, and snapshot parsing survives malformed paydays.
+- Chat loading: chat_threads.turn_count column/backfill lets list_threads return metadata without jsonb_array_length over full turns blobs; old traces are stripped from all but newest 3 turns on read/save; latest_thread_messages loads only latest thread. get_thread returns turnCount.
+- Frontend chat cache moved from localStorage (overflowed ~5MB) to IndexedDB per user with legacy migration; thread load effect no longer depends on whole chats array, dedupes retries on transient failure (4 GET attempts), keeps needsLoad true and shows Try again instead of empty chat; sidebar no longer shimmers remote metadata chats as New chat.
+- Full thread: 60-turn limit exposed in UI; at limit composer/edit disabled and banner says start a new chat; request sends thread_turn_count and backend rejects >= MAX_TURNS with 409.
+- Tests: backend 205 passed, 32 skipped; frontend build passed. Backend v042, SW purch-v22. Migration docs/migrations/2026-12-31_chat_turn_count.sql (backend best-effort applies on first use).

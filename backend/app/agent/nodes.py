@@ -377,6 +377,12 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                 + prior_lines
             )
             context = f"{context}\n\n{block}".strip() if context else block
+        logger.info(
+            "advisor context: chars=%d profile=%s prior=%d",
+            len(context),
+            ("PROFILE:" in context),
+            len(prior),
+        )
         web_block = str(result.get("web_text") or "")
         sources = list(result.get("sources") or [])
         tools_used = list(result.get("tools_used") or [])

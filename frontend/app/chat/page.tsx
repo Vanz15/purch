@@ -16,10 +16,11 @@ import { ThinkingTrace, type ThinkingStatus, type ThinkingStep, type ThinkingSte
 import { WebResearch, type ResearchSource, type ResearchStatus } from "@/components/hairline/web-research";
 import { PouchMascot, isMascotMood, type MascotMood } from "@/components/PouchMascot";
 import { autoCheckInToday } from "@/lib/checkin";
+import { readChatCache, writeChatCache } from "@/lib/chat-cache";
 
-// Chat memory lives in localStorage per signed-in user so the advisor keeps
-// context across reloads and tabs. Multiple chats are kept; each chat stores
-// its turns + title/pin, and the sidebar lists them by day.
+// Chat memory lives in IndexedDB per signed-in user so the advisor keeps
+// context across reloads and tabs. localStorage is only read for one-time
+// migration: full chat bodies overflowed Safari's ~5MB quota.
 const CHATS_PREFIX = "purch:chats:v1:";
 const OLD_CHAT_PREFIX = "purch:chat:v4:";
 const HISTORY_LIMIT = 16; // messages (user + assistant) sent for context
@@ -58,6 +59,7 @@ type Chat = {
   syncedAt?: number; // server updatedAt (ms) this copy matches
   needsLoad?: boolean; // metadata from another device; full turns not fetched yet
 };
+type ChatCache = { activeId: string; chats: Chat[] };
 type HistoryItem = { role: "user" | "assistant"; content: string };
 
 function normalizeTurns(input: unknown): Turn[] {
@@ -85,17 +87,31 @@ function autoTitle(text: string): string {
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
-function saveChatStore(userId: string, chats: Chat[], activeId: string) {
-  if (typeof window === "undefined") return;
-  try {
-    const keep = chats
-      .filter((c) => c.turns.length > 0)
-      .slice(-MAX_STORED_CHATS)
-      .map((c) => ({ ...c, turns: c.turns.slice(-MAX_TURNS_PER_CHAT) }));
-    localStorage.setItem(`${CHATS_PREFIX}${userId || "anon"}`, JSON.stringify({ activeId, chats: keep }));
-  } catch {
-    /* quota / private mode */
-  }
+function cacheSnapshot(chats: Chat[], activeId: string): ChatCache {
+  const keep = chats
+    .filter((c) => c.turns.length > 0)
+    .slice(0, MAX_STORED_CHATS)
+    .map((c) => ({
+      ...c,
+      needsLoad: false,
+      turns: c.turns.slice(-MAX_TURNS_PER_CHAT),
+    }));
+  return { activeId, chats: keep };
+}
+
+function normalizeChats(raw: any[]): Chat[] {
+  return (Array.isArray(raw) ? raw : [])
+    .filter((c: any) => c && typeof c.id === "string" && Array.isArray(c.turns))
+    .map((c: any) => ({
+      id: String(c.id),
+      title: typeof c.title === "string" ? c.title : "",
+      pinned: !!c.pinned,
+      updatedAt: Number(c.updatedAt) || Date.now(),
+      generating: !!c.generating,
+      syncedAt: c.syncedAt ? Number(c.syncedAt) : undefined,
+      needsLoad: false,
+      turns: normalizeTurns(c.turns),
+    }));
 }
 
 function loadChatStore(userId: string): { chats: Chat[]; activeId: string } {
@@ -104,18 +120,7 @@ function loadChatStore(userId: string): { chats: Chat[]; activeId: string } {
     const raw = localStorage.getItem(`${CHATS_PREFIX}${userId}`);
     if (raw) {
       const parsed = JSON.parse(raw) as { chats?: any[]; activeId?: string };
-      const chats: Chat[] = (Array.isArray(parsed.chats) ? parsed.chats : [])
-        .filter((c: any) => c && typeof c.id === "string" && Array.isArray(c.turns))
-        .map((c: any) => ({
-          id: String(c.id),
-          title: typeof c.title === "string" ? c.title : "",
-          pinned: !!c.pinned,
-          updatedAt: Number(c.updatedAt) || Date.now(),
-          generating: !!c.generating,
-          syncedAt: c.syncedAt ? Number(c.syncedAt) : undefined,
-          needsLoad: false,
-          turns: normalizeTurns(c.turns),
-        }));
+      const chats = normalizeChats(parsed.chats || []);
       const activeId = chats.some((c) => c.id === parsed.activeId) ? String(parsed.activeId) : chats[0]?.id || "";
       return { chats, activeId };
     }
@@ -262,6 +267,8 @@ export default function ChatPage() {
   const [firstName, setFirstName] = useState("there");
   const [usage, setUsage] = useState<ChatUsage | null>(null);
   const [threadLoading, setThreadLoading] = useState(false);
+  const [threadError, setThreadError] = useState("");
+  const [retryNonce, setRetryNonce] = useState(0);
   const [hasDebitWallets, setHasDebitWallets] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -274,22 +281,39 @@ export default function ChatPage() {
 
   const activeChat = chats.find((c) => c.id === activeId) ?? null;
   const turns = activeChat?.turns ?? [];
+  const activeNeedsLoad = !!activeChat?.needsLoad;
+  const threadFull = turns.length >= MAX_TURNS_PER_CHAT;
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
 
-  // Restore this user's saved chats once auth is known (localStorage).
+  // Restore this user's saved chats once auth is known (IndexedDB, migrating old localStorage).
   useEffect(() => {
-    if (!auth.ready || restored.current) return;
-    restored.current = true;
-    const store = loadChatStore(auth.userId);
-    let list = store.chats;
-    let active = store.activeId;
-    if (!list.some((c) => c.id === active)) {
-      const fresh = newDraft();
-      list = [fresh, ...list];
-      active = fresh.id;
-    }
-    setChats(list);
-    setActiveId(active);
-    setLoaded(true);
+    if (!auth.ready) return;
+    let cancelled = false;
+    (async () => {
+      let store: ChatCache | null = null;
+      try {
+        store = await readChatCache<ChatCache>(auth.userId);
+      } catch {
+        store = null;
+      }
+      if (!store) store = loadChatStore(auth.userId);
+      if (cancelled) return;
+      restored.current = true;
+      let list = normalizeChats(store.chats || []);
+      let active = store.activeId || "";
+      if (!list.some((c) => c.id === active)) {
+        const fresh = newDraft();
+        list = [fresh, ...list];
+        active = fresh.id;
+      }
+      setChats(list);
+      setActiveId(active);
+      setLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [auth.ready, auth.userId]);
 
   // Keep a valid active chat: pick the newest remaining one, or a fresh draft.
@@ -323,8 +347,22 @@ export default function ChatPage() {
   }, [auth.ready, auth.name, online]);
 
   useEffect(() => {
-    if (!auth.ready || !loaded) return;
-    saveChatStore(auth.userId, chats, activeId);
+    if (!auth.ready || !loaded || !auth.userId) return;
+    const timer = window.setTimeout(() => {
+      const payload = cacheSnapshot(chats, activeId);
+      void writeChatCache(auth.userId, payload)
+        .then(() => {
+          try {
+            localStorage.removeItem(`${CHATS_PREFIX}${auth.userId}`);
+          } catch {
+            /* ignore */
+          }
+        })
+        .catch(() => {
+          /* private mode / quota on IndexedDB: chats still sync to account */
+        });
+    }, 450);
+    return () => window.clearTimeout(timer);
   }, [chats, activeId, auth.ready, auth.userId, loaded]);
 
   // ---- Cross-device sync: merge the account's server chats on load -------
@@ -378,12 +416,16 @@ export default function ChatPage() {
   // Fetch full turns when the active chat came from another device.
   useEffect(() => {
     if (!loaded || !activeId || !online) return;
-    const target = chats.find((c) => c.id === activeId);
-    if (!target || !target.needsLoad) return;
+    const target = chatsRef.current.find((c) => c.id === activeId);
+    if (!target || !target.needsLoad) {
+      setThreadError("");
+      return;
+    }
     let cancelled = false;
     setThreadLoading(true);
+    setThreadError("");
     api.chats
-      .get(activeId)
+      .get(activeId, 4)
       .then((res) => {
         if (cancelled) return;
         const remote = res?.chat;
@@ -402,9 +444,11 @@ export default function ChatPage() {
               : x
           )
         );
+        setThreadError("");
       })
-      .catch(() => {
-        if (!cancelled) setChats((prev) => prev.map((x) => (x.id === activeId ? { ...x, needsLoad: false } : x)));
+      .catch((e: any) => {
+        // Keep needsLoad true so the chat can be retried; never masquerade as empty.
+        if (!cancelled) setThreadError(cleanErr(e));
       })
       .finally(() => {
         if (!cancelled) setThreadLoading(false);
@@ -413,7 +457,7 @@ export default function ChatPage() {
       cancelled = true;
       setThreadLoading(false);
     };
-  }, [loaded, activeId, chats]);
+  }, [loaded, activeId, online, activeNeedsLoad, retryNonce]);
 
   // Debounced push of locally changed chats to the account's server history.
   useEffect(() => {
@@ -523,6 +567,7 @@ export default function ChatPage() {
     void api.chats.remove(id).catch(() => {});
     setDraft("");
     setError("");
+    setThreadError("");
     firstScroll.current = true;
     api.chat.usage().then((u) => {
       if (u && typeof u.used_5h === "number") setUsage(u);
@@ -539,6 +584,7 @@ export default function ChatPage() {
     }
     setDraft("");
     setError("");
+    setThreadError("");
     firstScroll.current = true;
     setSidebarOpen(false);
   }
@@ -552,6 +598,7 @@ export default function ChatPage() {
       setActiveId(id);
       setDraft("");
       setError("");
+      setThreadError("");
       firstScroll.current = true;
     }
     setSidebarOpen(false);
@@ -623,6 +670,7 @@ export default function ChatPage() {
     versionIndex: number;
     text: string;
     history: HistoryItem[];
+    threadTurnCount: number;
   }) {
     if (!online) {
       setError("You're offline. AI chat is paused — manual logging in Logs still works.");
@@ -635,6 +683,7 @@ export default function ChatPage() {
           message: opts.text,
           history: opts.history,
           client_request_id: newId(),
+          thread_turn_count: opts.threadTurnCount,
           pending_wallet: null,
           wallet_choices: [],
           awaiting_wallet: false,
@@ -657,9 +706,10 @@ export default function ChatPage() {
 
   async function send(value?: string) {
     const text = (value ?? draft).trim();
-    if (!online || !text || busyRef.current || awaitingWallet || overLimit || threadLoading) return;
+    if (!online || !text || busyRef.current || awaitingWallet || overLimit || threadLoading || threadFull) return;
     const id = newId();
     const chatId = activeId;
+    const turnCount = turns.length;
     const history = buildHistory(turns);
     const turn: Turn = { id, versions: [{ text, time: timeNow(), answer: null }], active: 0 };
     stickRef.current = true;
@@ -672,7 +722,7 @@ export default function ChatPage() {
       )
     );
     try {
-      await ask({ turnId: id, versionIndex: 0, text, history });
+      await ask({ turnId: id, versionIndex: 0, text, history, threadTurnCount: turnCount });
     } finally {
       end();
     }
@@ -681,7 +731,7 @@ export default function ChatPage() {
   // Edit-and-resend: branch this message in place, keep old branches, drop later turns.
   async function resend(turnId: string, next: string) {
     const text = next.trim();
-    if (!online || !text || busyRef.current) return;
+    if (!online || !text || busyRef.current || threadFull) return;
     const idx = turns.findIndex((t) => t.id === turnId);
     if (idx < 0) return;
     const turn = turns[idx];
@@ -706,7 +756,7 @@ export default function ChatPage() {
       )
     );
     try {
-      await ask({ turnId, versionIndex, text, history });
+      await ask({ turnId, versionIndex, text, history, threadTurnCount: idx + 1 });
     } finally {
       end();
     }
@@ -755,7 +805,7 @@ export default function ChatPage() {
     );
   }
 
-  const composerDisabled = !online || busy || awaitingWallet || overLimit || threadLoading;
+  const composerDisabled = !online || busy || awaitingWallet || overLimit || threadLoading || threadFull;
   // Live mood for the header / empty-state mascot: reacts to typing, waiting,
   // errors and the ask limit. Each finished answer keeps its own mood.
   const liveMood: MascotMood = overLimit
@@ -771,17 +821,19 @@ export default function ChatPage() {
     ? "You're offline — AI chat is paused. Use Logs for manual entries."
     : threadLoading
       ? "Loading chat from your account…"
-      : awaitingWallet
-        ? "Pick an account above to continue…"
-        : overLimit
-          ? "Ask limit reached — try again when it resets…"
-          : "Ask about your money, or log an expense…";
+      : threadFull
+        ? "This chat is full — start a new chat to continue."
+        : awaitingWallet
+          ? "Pick an account above to continue…"
+          : overLimit
+            ? "Ask limit reached — try again when it resets…"
+            : "Ask about your money, or log an expense…";
   const historyItems = chats.map((c) => ({
     id: c.id,
-    title: c.title || undefined,
+    title: c.title || (c.needsLoad ? "Loading chat…" : c.generating ? undefined : "New chat"),
     updatedAt: c.updatedAt,
     pinned: !!c.pinned,
-    generating: c.turns.length === 0 || !!c.generating,
+    generating: !!c.generating,
   }));
 
   return (
@@ -865,6 +917,19 @@ export default function ChatPage() {
                 <PouchMascot mood="thinking" size={76} />
                 <p className="m-0 mt-2 text-[13px] font-medium text-[#5f5f6e]">Loading chat from your account…</p>
               </div>
+            ) : threadError && activeNeedsLoad ? (
+              <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <PouchMascot mood="oops" size={76} />
+                <p className="m-0 mt-2 text-[15px] font-semibold text-[#14141f]">Couldn&apos;t load this chat</p>
+                <p className="m-0 mt-1 text-[13px] leading-relaxed text-[#5f5f6e]">{threadError}</p>
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="mt-3 rounded-full bg-[#181925] px-4 py-2 text-[13px] font-semibold text-white"
+                >
+                  Try again
+                </button>
+              </div>
             ) : turns.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center">
                 <PouchMascot mood={liveMood} size={92} className="mb-1 shrink-0" label="Purch assistant mascot" />
@@ -899,7 +964,7 @@ export default function ChatPage() {
                     <div key={turn.id} className="flex flex-col gap-1.5">
                       <MessageEdit
                         text={v.text}
-                        disabled={busy}
+                        disabled={busy || threadFull}
                         versions={{
                           index: turn.active,
                           count: turn.versions.length,
@@ -1034,6 +1099,22 @@ export default function ChatPage() {
             {error && (
               <div role="alert" className="mb-2 rounded-xl bg-[#fef2f2] px-3 py-2 text-[13px] leading-relaxed text-[#b91c1c]">
                 {error}
+              </div>
+            )}
+
+            {threadFull && (
+              <div
+                role="status"
+                className="mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-[#e8e8ee] bg-[#fafafc] px-3.5 py-3 text-[13px] leading-relaxed text-[#3f3f4c]"
+              >
+                <span>This chat is full ({MAX_TURNS_PER_CHAT} messages). Start a new chat to continue.</span>
+                <button
+                  type="button"
+                  onClick={newChat}
+                  className="shrink-0 rounded-full bg-[#181925] px-3 py-1.5 text-[12px] font-semibold text-white"
+                >
+                  New chat
+                </button>
               </div>
             )}
 

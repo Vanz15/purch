@@ -123,11 +123,13 @@ async function authedFetch(
 async function retryFetch<T>(
   path: string,
   init: RequestInit = {},
-  attempts = 3
+  attempts = 3,
+  getAttempts = 9
 ): Promise<T> {
   const method = String(init.method || "GET").toUpperCase();
-  // GETs ride out a Render free-tier cold start: 0.8+1.6+3.2+6.4+4×10s ≈ 52s.
-  const maxAttempts = method === "GET" ? 9 : attempts;
+  // GETs ride out a Render free-tier cold start; callers can pass a smaller getAttempts.
+  // Default ladder: 0.8+1.6+3.2+6.4+4×10s ≈ 52s.
+  const maxAttempts = method === "GET" ? getAttempts : attempts;
   beginNet(); // whole logical call (including backoff waits) counts as busy
   try {
     let lastErr: any;
@@ -384,6 +386,7 @@ export interface ChatTrace {
 export interface ChatResponse {
   response?: string;
   message?: string;
+  thread_turn_count?: number;
   meta?: string;
   is_error?: boolean;
   transaction?: { transaction_id: number; amount: number; item: string };
@@ -549,7 +552,8 @@ export const api = {
   },
   chats: {
     list: () => retryFetch<{ chats: ServerChatMeta[] }>("/api/chats"),
-    get: (id: string) => retryFetch<{ chat: ServerChat }>(`/api/chats/${encodeURIComponent(id)}`),
+    get: (id: string, getAttempts = 4) =>
+      retryFetch<{ chat: ServerChat }>(`/api/chats/${encodeURIComponent(id)}`, {}, 3, getAttempts),
     save: (id: string, body: { title: string; pinned: boolean; generating: boolean; turns: any[] }) =>
       retryFetch<{ ok: boolean; updatedAt: number }>(`/api/chats/${encodeURIComponent(id)}`, {
         method: "PUT",

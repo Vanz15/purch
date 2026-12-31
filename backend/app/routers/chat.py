@@ -96,6 +96,8 @@ class ChatRequest(BaseModel):
     history: list[dict] = []
     # Client-generated id reused across retries so a write is not repeated.
     client_request_id: str | None = None
+    # Turns already in the active chat thread; full threads must start a new chat.
+    thread_turn_count: int = 0
     pending_edit: dict | None = None
     pending_conversion: dict | None = None
     pending_wallet: dict | None = None
@@ -496,6 +498,17 @@ async def send_message(
         payload = dict(cached)
         payload["usage"] = rate_limit.snapshot(user_id)
         return ChatResponse(**payload)
+
+    from app.services import chat_store
+
+    if req.thread_turn_count >= chat_store.MAX_TURNS:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"This chat reached {chat_store.MAX_TURNS} messages. "
+                "Start a new chat to keep going."
+            ),
+        )
 
     rec = activity.get()
     if rec is None or rec.status != "running":

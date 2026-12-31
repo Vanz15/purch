@@ -52,7 +52,8 @@ def _load_profile(user_id: str) -> dict:
         if isinstance(data, str):
             data = json.loads(data)
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.exception(f"advisor profile load failed: {exc}")
         return {}
 
 
@@ -190,8 +191,14 @@ def _schedule_bits(profile: dict) -> list[str]:
             label = {"monthly": "paid monthly", "semimonthly": "paid twice a month", "weekly": "paid weekly"}.get(freq, "")
             if not label:
                 label = "paid twice a month" if len(days) >= 2 else "paid monthly"
-            if freq != "weekly" and days:
-                label += " on day(s) " + ", ".join(str(int(d)) for d in days[:5])
+            day_labels: list[str] = []
+            for d in days[:5]:
+                try:
+                    day_labels.append(str(int(d)))
+                except (TypeError, ValueError):
+                    continue
+            if freq != "weekly" and day_labels:
+                label += " on day(s) " + ", ".join(day_labels)
             parts.append(f"{name}: {label}")
         if parts:
             bits.append("income schedule: " + "; ".join(parts))

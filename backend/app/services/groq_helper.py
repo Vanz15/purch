@@ -10,8 +10,10 @@ from collections.abc import Callable
 
 _MAX_ATTEMPTS = 2
 _BASE_DELAY_SECONDS = 0.35
-_MAX_SYSTEM_CHARS = 5200
-_MAX_USER_CHARS = 1600
+# Server-built prompts carry the full snapshot plus rules at the end; keep enough
+# room for them. History is budgeted in llm/context.py instead of hard-cutting here.
+_MAX_SYSTEM_CHARS = 16000
+_MAX_USER_CHARS = 12000
 # Raise the per-call token ceiling so thinking models (e.g. qwen3.6) have room
 # for their <think> trace before the final answer.
 _MAX_OUTPUT_TOKENS = 2048
@@ -230,7 +232,14 @@ def _trim_messages(messages: list[object]) -> list[object]:
                 else _MAX_USER_CHARS
             )
             normalized = " ".join(content.split())
-            copy["content"] = normalized[:limit]
+            if copy.get("role") == "system":
+                # System prompts end with USER SNAPSHOT / prior results; keep the start
+                # when under the raised cap.
+                copy["content"] = normalized[:limit]
+            else:
+                # User turns end with the CURRENT message + LIVE WEB RESULTS. If a huge
+                # history ever overflows, drop from the front (oldest context), not the end.
+                copy["content"] = normalized[-limit:]
         trimmed.append(copy)
     return trimmed
 
