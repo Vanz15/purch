@@ -42,6 +42,7 @@ ACTION_HANDLERS = {
     "delete_budget": budget_action_node,
     "edit_transaction": edit_transaction_node,
     "wallet_action": wallet_action_node,
+    "profile_query": fallback_reply_node,
     "advice": fallback_reply_node,
     "chat": fallback_reply_node,
     "clarify": clarify_node,
@@ -66,6 +67,7 @@ def _new_segment_state(
     raw_segment: str,
     history: list[dict] | None = None,
     plan: dict | None = None,
+    prior_results: list[dict] | None = None,
 ) -> AgentState:
     return {
         "user_id": user_id,
@@ -89,6 +91,7 @@ def _new_segment_state(
         "wallet_changed": False,
         "mood": None,
         "plan": plan,
+        "prior_results": list(prior_results or []),
     }
 
 
@@ -158,9 +161,10 @@ def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> 
     }
 
     focus_wallet = ""
+    prior_results: list[dict] = []
     for action in actions:
         segment_state = _new_segment_state(
-            user_id, action["action_type"], _segment_text(action), history, plan
+            user_id, action["action_type"], _segment_text(action), history, plan, prior_results
         )
         segment_state["focus_wallet"] = focus_wallet
         handler = ACTION_HANDLERS.get(action["action_type"], fallback_reply_node)
@@ -168,6 +172,13 @@ def run_agent(user_id: str, message: str, history: list[dict] | None = None) -> 
 
         if result.get("response"):
             responses.append(result["response"])
+            prior_results.append({
+                "action_type": action["action_type"],
+                "response": result["response"],
+                "category": result.get("category"),
+                "amount": result.get("amount"),
+                "transaction_id": result.get("transaction_id"),
+            })
 
         focus_wallet = str(result.get("focus_wallet") or focus_wallet)
         _merge_into_final(final, result)

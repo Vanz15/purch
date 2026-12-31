@@ -27,3 +27,4 @@ class AgentState(TypedDict):
     wallet_changed: Optional[bool]   # wallet balance/name changed by this action
     mood: Optional[str]              # mascot mood: idle/curious/happy/alert/oops
     plan: Optional[dict]             # unified router reply plan when available
+    prior_results: Optional[list[dict]]  # results from earlier actions in the same message

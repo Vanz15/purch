@@ -450,3 +450,12 @@
 - Plan math: lib/profile.ts adds planMath, walletWorth, categoryLimitStatus; Home/Plan/Wallets use them; Home dues now uses same dues definition as cash flow.
 - Removed orphan UI modules (BudgetStatusCard, ChatSidebar, MonthlySpendingCard, TransactionHistoryCard, WalletStrip, streak-chain, receipt, guest).
 - Tests: 190 passed, 32 skipped; frontend build passes. Backend v040, SW purch-v21.
+
+## 2026-12-31 — 056 Assistant thread fixes: general profile_query, shared multi-action results, exact profile card, capability truth (v041)
+
+- Router ACTION_TYPES adds profile_query for any saved profile/finance fact: emergency fund saved/target, income/take-home, paydays, age, living situation, dependents, rules, limits overview, goals. Prompt marks needs_personal_data true and no web search; query_transactions stays only for spending/transactions/budget usage. Graph maps profile_query to full-snapshot advisor.
+- Multi-action turns now pass prior action results into later actions (AgentState.prior_results); fallback advisor includes earlier results in context and loads personal snapshot whenever prior results exist.
+- Transaction list replies include DB total and count and clean label ("Your transactions for all categories:"). Budget remaining with no category lists all budget summaries instead of the dead-end "only works per specific category" reply.
+- profile_card includes exact emergency fund saved/target and monthly take-home, so baseline answers no longer contradict the full snapshot.
+- Advisor prompt adds APP CAPABILITIES: chat can log/query/budget/wallet/advice; chat CANNOT edit EF saved/target, income, paydays, rules, profile settings, or move wallet money into EF; point user to Plan/Onboarding/Settings.
+- Tests: 197 passed, 32 skipped. Backend v041, SW unchanged purch-v21.

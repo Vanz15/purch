@@ -24,6 +24,7 @@ ACTION_TYPES = [
     "log_transaction",
     "wallet_action",
     "query_transactions",
+    "profile_query",
     "set_budget",
     "zero_budget",
     "delete_budget",
@@ -170,7 +171,12 @@ ACTION TYPES:
 - wallet_action: managing the user's OWN wallets — create, rename, set balance,
   empty, add/take, transfer between own wallets, or follow-up clauses that
   continue that wallet action ("then make it 39.36").
-- query_transactions: asking about past spending, remaining budgets, or history.
+- query_transactions: asking about past spending, transactions, remaining category budgets, or spending history.
+  NOT for profile facts like emergency fund, income, paydays, age, rules, or goals.
+- profile_query: asking about the user's own saved profile or finance facts: emergency
+  fund saved/target, income/take-home, paydays/schedule, age, living situation,
+  dependents, money rules, limits overview, goals. Use this for "what's my EF now?",
+  "how much do I earn?", "what's my age?".
 - set_budget: setting/changing a monthly category limit to a positive number.
   Fill `category` and `amount` (the NEW limit). For a pasted list of budget
   changes, emit one set_budget per changed category; ignore lines saying keep /
@@ -207,6 +213,12 @@ OTHER EXAMPLES:
 "reset Gcash to 0 then make the value 39.36 pesos" ->
   two wallet_action actions.
 "how much did I spend on food this week" -> query_transactions.
+"what's my EF now?" / "how much is in my emergency fund?" / "what's my age?" / "how much do I earn?" ->
+  profile_query, needs_personal_data true, search_queries [].
+"check my recent spendings this week. then, what are your thoughts versus what I receive?" ->
+  query_transactions + advice, needs_personal_data true, search_queries [].
+"how can I change or add to my emergency fund?" ->
+  advice, needs_personal_data true, search_queries [].
 "should I buy an iPhone for 50k?" -> advice, needs_personal_data true,
   search_queries ["iPhone price Philippines"] (generic, no personal data).
 "Ok ba mag-invest sa bitcoin ngayon?" -> advice, language taglish,
@@ -223,8 +235,10 @@ RULES:
 2. Preserve order. Do not invent actions the current message does not ask for.
 3. For budget actions always fill `category`; for set_budget also fill `amount`.
 4. One message with a transaction and an advice question becomes two actions.
-5. Advice/chat: fill language, needs_personal_data, and 0-2 generic
-   search_queries. Search only for current/live/verifiable facts (prices, FX,
+5. Advice/chat/profile_query: fill language, needs_personal_data, and 0-2 generic
+   search_queries. If any advice/chat action asks about the user's own money,
+   spending, budget, income, emergency fund, records, or profile, set
+   needs_personal_data true. Search only for current/live/verifiable facts (prices, FX,
    crypto, inflation, rates, policy, news, product prices). Never put the
    user's name, wallet names, balances, income, debt, or personal amounts in a
    search query. Do not search for greetings, pure explainers, personal-data

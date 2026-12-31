@@ -220,15 +220,19 @@ def profile_card(user_id: str) -> str:
     dependents = int(_float(p.get("dependents")))
     if dependents > 0:
         bits.append(f"supports {dependents} dependent(s)")
+    income = _float(p.get("monthly_income"))
+    if income > 0:
+        bits.append(f"monthly take-home {_peso(income)}")
     bits.extend(_schedule_bits(p))
     ef_cur = _float(p.get("ef_current"))
     ef_tgt = _float(p.get("ef_target"))
     if ef_cur <= 0 and ef_tgt <= 0:
         bits.append("emergency fund: not set up yet")
-    elif ef_tgt > 0 and ef_cur < ef_tgt:
-        bits.append("emergency fund: still building")
-    elif ef_tgt > 0:
-        bits.append("emergency fund: funded")
+    else:
+        line = f"emergency fund: {_peso(ef_cur)} saved"
+        if ef_tgt > 0:
+            line += f" of {_peso(ef_tgt)} target"
+        bits.append(line)
     return "USER PROFILE: " + "; ".join(bits) + "." if bits else ""
 
 

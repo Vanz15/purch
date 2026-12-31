@@ -199,10 +199,33 @@ def query_transactions_node(state: AgentState) -> AgentState:
     if filters["query_type"] == "budget_remaining":
         if not filters["category"] or filters["category_mode"] == "exclude":
             state["mood"] = "curious"
-            state["response"] = t(
-                "Budget tracking only works per specific category — try 'how much food budget is left'.",
-                "Per specific category lang ang budget tracking — subukan ang 'magkano pa ang food budget ko'.",
-            )
+            summaries: list[str] = []
+            for cat in categories:
+                limit_amt = get_budget(state["user_id"], cat)
+                if limit_amt is None:
+                    continue
+                spent = get_month_spent(state["user_id"], cat)
+                remaining = limit_amt - spent
+                if limit_amt == 0:
+                    summaries.append(f"{cat}: ₱0 limit, ₱{spent:,.2f} spent this month")
+                elif remaining < 0:
+                    summaries.append(
+                        f"{cat}: ₱{abs(remaining):,.2f} over (₱{spent:,.2f} of ₱{limit_amt:,.2f})"
+                    )
+                else:
+                    summaries.append(
+                        f"{cat}: ₱{remaining:,.2f} left (₱{spent:,.2f} of ₱{limit_amt:,.2f})"
+                    )
+            if summaries:
+                state["response"] = t(
+                    "Budget left this month:\n" + "\n".join(summaries),
+                    "Natitira sa budget ngayong buwan:\n" + "\n".join(summaries),
+                )
+            else:
+                state["response"] = t(
+                    "No category budgets set yet. Add monthly limits in Plan.",
+                    "Wala pang naka-set na category budget. Magdagdag ng monthly limits sa Plan.",
+                )
             return state
         limit_amt = get_budget(state["user_id"], filters["category"])
         if limit_amt is None:
@@ -265,11 +288,18 @@ def query_transactions_node(state: AgentState) -> AgentState:
                 "Subukan ang mas mahabang date range, o i-check ang mga category mo.",
             )
             return state
-        lines = [f"- {t['item']}: ₱{t['amount']:.2f} ({t['category']}, {t['tx_timestamp'][:16]})" for t in result["transactions"]]
+        txs = result["transactions"]
+        count = int(result.get("count") or len(txs))
+        total = float(result.get("total") if result.get("total") is not None else sum(float(x.get("amount") or 0) for x in txs))
+        lines = [f"- {t['item']}: ₱{t['amount']:,.2f} ({t['category']}, {t['tx_timestamp'][:16]})" for t in txs]
         state["response"] = t(
-            f"Your {category_label} transactions:",
-            f"Mga {category_label} transaction mo:",
-        ) + "\n" + "\n".join(lines)
+            f"Your transactions for {category_label}:",
+            f"Mga transaction mo sa {category_label}:",
+        ) + "\n" + "\n".join(lines) + "\n" + t(
+            f"Total: ₱{total:,.2f} across {count} transactions.",
+            f"Total: ₱{total:,.2f} sa {count} transactions.",
+        )
+        state["query_result"] = {"count": count, "total": total, "category": category_label}
         return state
 
     result = query_transactions(
@@ -315,6 +345,9 @@ def fallback_reply_node(state: AgentState) -> AgentState:
         plan = state.get("plan")
         if not isinstance(plan, dict):
             plan = planner.plan_or_fallback(state["message"], state.get("history"))
+        prior = [p for p in (state.get("prior_results") or []) if isinstance(p, dict) and p.get("response")]
+        if prior and not plan.get("needs_personal_data"):
+            plan = {**plan, "needs_personal_data": True}
         queries = list(plan.get("search_queries") or [])
         language = str(plan.get("language") or "english")
         activity.step(
@@ -334,6 +367,16 @@ def fallback_reply_node(state: AgentState) -> AgentState:
                 "not plain English."
             )
             context = f"{context}\n\n{note}".strip() if context else note
+        if prior:
+            prior_lines = "\n".join(
+                f"- [{p.get('action_type')}] {p.get('response')}" for p in prior
+            )
+            block = (
+                "RESULTS FROM EARLIER ACTIONS IN THIS SAME REPLY "
+                "(live data already computed; use these exact values and do not say you lack them):\n"
+                + prior_lines
+            )
+            context = f"{context}\n\n{block}".strip() if context else block
         web_block = str(result.get("web_text") or "")
         sources = list(result.get("sources") or [])
         tools_used = list(result.get("tools_used") or [])
