@@ -467,3 +467,10 @@
 - Frontend chat cache moved from localStorage (overflowed ~5MB) to IndexedDB per user with legacy migration; thread load effect no longer depends on whole chats array, dedupes retries on transient failure (4 GET attempts), keeps needsLoad true and shows Try again instead of empty chat; sidebar no longer shimmers remote metadata chats as New chat.
 - Full thread: 60-turn limit exposed in UI; at limit composer/edit disabled and banner says start a new chat; request sends thread_turn_count and backend rejects >= MAX_TURNS with 409.
 - Tests: backend 205 passed, 32 skipped; frontend build passed. Backend v042, SW purch-v22. Migration docs/migrations/2026-12-31_chat_turn_count.sql (backend best-effort applies on first use).
+
+## 2027-01-02 — 058 Yesterday grace No-Spend check-in open all day (v043 / SW v23)
+
+- Bug: yesterday grace button stayed disabled until 8 PM today, leaving only 8 PM-midnight and contradicting "confirm before midnight" copy. Yesterday is already final, so 1-day grace is now open all day today.
+- Backend no_spend.check_no_spend_request gates only target==today on 8 PM; target==yesterday allowed anytime today (still today/yesterday only, no tx/duplicate rules unchanged).
+- Frontend lib/checkin.ts canConfirmYesterday = showGrace (not noSpendOpen && showGrace); Home copy now says confirm yesterday before midnight (no 8 PM wait).
+- Tests: backend 205 passed, 32 skipped; frontend build passed. Backend v043, SW purch-v23.

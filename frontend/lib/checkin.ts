@@ -98,7 +98,8 @@ export function deriveActivityState(
     noSpendOpen,
     canConfirmToday,
     showGrace,
-    canConfirmYesterday: noSpendOpen && showGrace,
+    // Yesterday is already final, so its 1-day grace is open all day today.
+    canConfirmYesterday: showGrace,
   };
 }
 

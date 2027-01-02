@@ -1,8 +1,8 @@
 """No-Spend Day check-in rules and persistence.
 
 A No-Spend Day can be confirmed only:
-- after 8:00 PM local time,
-- for today or yesterday (1-day grace),
+- for today after 8:00 PM local time,
+- for yesterday (1-day grace) anytime today before midnight,
 - when the day has no logged transaction and no existing check-in/no-spend mark.
 """
 
@@ -67,7 +67,7 @@ def check_no_spend_request(
     yesterday = today - timedelta(days=1)
     if target not in (today, yesterday):
         raise NoSpendError("No-Spend Day can only be confirmed for today or yesterday.")
-    if not no_spend_is_open(now_local):
+    if target == today and not no_spend_is_open(now_local):
         raise NoSpendError("No-Spend Day check-in opens at 8:00 PM.")
     iso = target.isoformat()
     no_spend_days = {str(x) for x in (data or {}).get("no_spend_days") or []}

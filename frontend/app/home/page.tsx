@@ -383,9 +383,7 @@ export default function HomePage() {
             {showGrace && (
               <div className="mt-3 border-t border-[#f0f0f3] pt-3">
                 <p className="m-0 text-[12px] leading-relaxed text-[#63636f]">
-                  {noSpendOpen
-                    ? "Missed yesterday? You can still confirm a No-Spend Day for yesterday until midnight."
-                    : "Yesterday's grace check-in opens at 8:00 PM."}
+                  Missed yesterday? Confirm a No-Spend Day for yesterday before midnight.
                 </p>
                 <button
                   type="button"

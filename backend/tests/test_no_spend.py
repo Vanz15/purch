@@ -48,6 +48,9 @@ def test_no_spend_rules_open_at_8pm_and_allow_yesterday_grace():
     assert exc.value.status_code == 400
     assert "8:00 PM" in exc.value.detail
 
+    # Yesterday's grace is already final, so it is open all day today.
+    no_spend.check_no_spend_request(_profile(), yesterday, NOW_BEFORE_8PM)
+
     # Both today and yesterday are allowed after 8 PM.
     no_spend.check_no_spend_request(_profile(), today, NOW_AFTER_8PM)
     no_spend.check_no_spend_request(_profile(), yesterday, NOW_AFTER_8PM)
@@ -156,7 +159,6 @@ def test_mark_no_spend_day_rejects_transaction_and_early_time(monkeypatch):
         no_spend.mark_no_spend_day("alice", "2026-12-30", now_utc=NOW_AFTER_8PM)
     assert exc.value.status_code == 409
 
-    # Yesterday has no transaction, but before 8 PM is still blocked.
-    with pytest.raises(no_spend.NoSpendError) as exc2:
-        no_spend.mark_no_spend_day("alice", "2026-12-29", now_utc=NOW_BEFORE_8PM)
-    assert "8:00 PM" in exc2.value.detail
+    # Yesterday has no transaction, so grace works even before 8 PM today.
+    out = no_spend.mark_no_spend_day("alice", "2026-12-29", now_utc=NOW_BEFORE_8PM)
+    assert out["ok"] is True and out["date"] == "2026-12-29"
